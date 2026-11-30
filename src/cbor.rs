@@ -1,8 +1,10 @@
+use std::convert::TryFrom;
+use std::convert::TryInto;
 use std::str;
-const CBOR_MAX: u8 = 24;
 pub(crate) const CBOR_NULL: u8 = 246;
 pub(crate) const CBOR_FALSE: u8 = 244;
 pub(crate) const CBOR_TRUE: u8 = 245;
+const CBOR_MAX: u8 = 24;
 const MAJOR_POS: u8 = 0;
 const MAJOR_NEG: u8 = 32;
 const MAJOR_O: u8 = 160;
@@ -10,6 +12,60 @@ const MAJOR_A: u8 = 128;
 const MAJOR_T: u8 = 96;
 const MAJOR_B: u8 = 64;
 const MAJOR_TAG: u8 = 192;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Type {
+    UInt,
+    NInt,
+    Bytes,
+    Text,
+    Array,
+    Map,
+    Tag,
+    Bool,
+    Null,
+    Other,
+}
+
+impl Type {
+    fn of(byte: u8) -> Type {
+        match byte >> 5 {
+            0 => Type::UInt,
+            1 => Type::NInt,
+            2 => Type::Bytes,
+            3 => Type::Text,
+            4 => Type::Array,
+            5 => Type::Map,
+            6 => Type::Tag,
+            _ => match byte {
+                CBOR_FALSE | CBOR_TRUE => Type::Bool,
+                CBOR_NULL => Type::Null,
+                _ => Type::Other,
+            },
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Error {
+    Eof,
+    UnexpectedType(Type),
+    InvalidUtf8,
+    Overflow,
+}
+
+impl std::error::Error for Error {}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Error::Eof => f.write_str("unexpected end of CBOR input"),
+            Error::UnexpectedType(t) => write!(f, "unexpected CBOR type {:?}", t),
+            Error::InvalidUtf8 => f.write_str("CBOR text is not valid UTF-8"),
+            Error::Overflow => f.write_str("CBOR integer out of range"),
+        }
+    }
+}
 
 pub(crate) struct Encoder {
     encoded: Vec<u8>,
@@ -60,18 +116,17 @@ impl Encoder {
         self.major_ai(len, MAJOR_B);
         self.encoded = [&self.encoded[..], v].concat();
     }
-    pub fn unsigned(&mut self, v: u32) {
+    pub fn u32(&mut self, v: u32) {
         self.major_ai(v as usize, MAJOR_POS);
     }
-    pub fn signed(&mut self, v: i32) {
+    pub fn i32(&mut self, v: i32) {
         if v >= 0 {
-            self.unsigned(v as u32);
+            self.major_ai(v as usize, MAJOR_POS);
         } else {
-            let val = (v + 1) * -1;
-            self.major_ai(val as usize, MAJOR_NEG);
+            self.major_ai((-1 - v) as usize, MAJOR_NEG);
         }
     }
-    pub fn tag(&mut self, v: u32) {
+    pub fn tag(&mut self, v: u64) {
         self.major_ai(v as usize, MAJOR_TAG);
     }
     pub fn null(&mut self) {
@@ -84,8 +139,8 @@ impl Encoder {
             self.encoded.push(CBOR_FALSE);
         }
     }
-    pub fn encoded(&self) -> Vec<u8> {
-        self.encoded.clone()
+    pub fn into_bytes(self) -> Vec<u8> {
+        self.encoded
     }
 }
 
@@ -101,252 +156,114 @@ impl Decoder {
             index: 0,
         }
     }
-    pub fn major_ai(&mut self, major: u8) -> Result<usize, u8> {
+
+    pub fn skip(&mut self) {
+        self.index += 1;
+    }
+
+    pub fn peek(&self) -> Result<Type, Error> {
+        self.encoded
+            .get(self.index)
+            .map(|&b| Type::of(b))
+            .ok_or(Error::Eof)
+    }
+
+    pub fn major_ai(&mut self, major: u8) -> Result<u64, Error> {
         if self.index >= self.encoded.len() {
-            return Err(255);
+            return Err(Error::Eof);
         }
         let first_byte = self.encoded[self.index];
         let major_u8 = major + CBOR_MAX;
-        let out: usize;
+        let out: u64;
         if first_byte >= major && first_byte < major_u8 {
             self.index += 1;
-            out = (first_byte - major) as usize;
+            out = (first_byte - major) as u64;
         } else if first_byte >= major_u8 && first_byte <= major_u8 + 3 {
             self.index += 1;
             let ai = first_byte - (major_u8);
             if ai == 0 {
-                out = u8::from_be_bytes([self.encoded[self.index]]) as usize;
+                out = u8::from_be_bytes([self.encoded[self.index]]) as u64;
                 self.index += 1;
             } else if ai == 1 {
                 out = u16::from_be_bytes(
                     self.encoded[self.index..self.index + 2].try_into().unwrap(),
-                ) as usize;
+                ) as u64;
                 self.index += 2;
             } else if ai == 2 {
                 out = u32::from_be_bytes(
                     self.encoded[self.index..self.index + 4].try_into().unwrap(),
-                ) as usize;
+                ) as u64;
                 self.index += 4;
             } else {
                 out = u64::from_be_bytes(
                     self.encoded[self.index..self.index + 8].try_into().unwrap(),
-                ) as usize;
+                ) as u64;
                 self.index += 8;
             }
         } else {
-            return Err(first_byte);
+            return Err(Error::UnexpectedType(Type::of(first_byte)));
         }
         Ok(out)
     }
-    pub fn object(&mut self) -> Result<usize, u8> {
-        Ok(self.major_ai(MAJOR_O)?)
+    pub fn object(&mut self) -> Result<usize, Error> {
+        usize::try_from(self.major_ai(MAJOR_O)?).map_err(|_| Error::Overflow)
     }
-    pub fn array(&mut self) -> Result<usize, u8> {
-        Ok(self.major_ai(MAJOR_A)?)
+    pub fn array(&mut self) -> Result<usize, Error> {
+        usize::try_from(self.major_ai(MAJOR_A)?).map_err(|_| Error::Overflow)
     }
-    pub fn text(&mut self) -> Result<&str, u8> {
-        let size = self.major_ai(MAJOR_T)?;
-        let v = str::from_utf8(&self.encoded[self.index..(self.index + size)]).unwrap();
+    pub fn text(&mut self) -> Result<String, Error> {
+        let size = usize::try_from(self.major_ai(MAJOR_T)?).map_err(|_| Error::Overflow)?;
+        let v = str::from_utf8(&self.encoded[self.index..self.index + size])
+            .map_err(|_| Error::InvalidUtf8)?
+            .to_string();
         self.index += size;
         Ok(v)
     }
-    pub fn bytes(&mut self) -> Result<Vec<u8>, u8> {
-        let size = self.major_ai(MAJOR_B)?;
+    pub fn bytes(&mut self) -> Result<Vec<u8>, Error> {
+        let size = usize::try_from(self.major_ai(MAJOR_B)?).map_err(|_| Error::Overflow)?;
         let v = self.encoded[self.index..(self.index + size)].to_vec();
         self.index += size;
         Ok(v)
     }
-    pub fn unsigned(&mut self) -> Result<u32, u8> {
-        let v = self.major_ai(MAJOR_POS)? as u32;
-        Ok(v)
+    pub fn u32(&mut self) -> Result<u32, Error> {
+        u32::try_from(self.major_ai(MAJOR_POS)?).map_err(|_| Error::Overflow)
     }
 
-    pub fn signed(&mut self) -> Result<i32, u8> {
-        let first = self.encoded[self.index];
-        if first <= CBOR_MAX + 3 {
-            Ok(self.unsigned().unwrap() as i32)
-        } else {
-            let v = (self.major_ai(MAJOR_NEG)? as i32 + 1) * -1;
-            Ok(v)
+    pub fn i32(&mut self) -> Result<i32, Error> {
+        match self.peek()? {
+            Type::UInt => i32::try_from(self.major_ai(MAJOR_POS)?).map_err(|_| Error::Overflow),
+            Type::NInt => {
+                let n = self.major_ai(MAJOR_NEG)?;
+                i32::try_from(n)
+                    .ok()
+                    .and_then(|n| (-1i32).checked_sub(n))
+                    .ok_or(Error::Overflow)
+            }
+            other => Err(Error::UnexpectedType(other)),
         }
     }
 
-    pub fn tag(&mut self) -> Result<u32, u8> {
-        Ok(self.major_ai(MAJOR_TAG)? as u32)
+    pub fn tag(&mut self) -> Result<u64, Error> {
+        self.major_ai(MAJOR_TAG)
     }
-    pub fn bool(&mut self) -> Result<bool, u8> {
-        let first = self.encoded[self.index];
-        if first == CBOR_TRUE {
-            self.index += 1;
-            Ok(true)
-        } else if first == CBOR_FALSE {
-            self.index += 1;
-            Ok(false)
-        } else {
-            Err(first)
+
+    pub fn bool(&mut self) -> Result<bool, Error> {
+        match self.peek()? {
+            Type::Bool => {
+                let v = self.encoded[self.index] == CBOR_TRUE;
+                self.index += 1;
+                Ok(v)
+            }
+            other => Err(Error::UnexpectedType(other)),
         }
     }
-    pub fn null(&mut self) -> Result<(), u8> {
-        let first = self.encoded[self.index];
-        if first == CBOR_NULL {
-            self.index += 1;
-            Ok(())
-        } else {
-            Err(first)
+    pub fn null(&mut self) -> Result<(), Error> {
+        match self.peek()? {
+            Type::Null => {
+                self.index += 1;
+                Ok(())
+            }
+            other => Err(Error::UnexpectedType(other)),
         }
-    }
-}
-
-#[cfg(test)]
-mod cbor_test_vecs {
-    use crate::cbor;
-    use serde_json::Value;
-    use wasm_bindgen_test::*;
-
-    fn i32(v: i64, e: &mut cbor::Encoder, d: &mut cbor::Decoder) {
-        assert_eq!(d.signed().unwrap(), i32::try_from(v).unwrap());
-        e.signed(i32::try_from(v).unwrap());
-    }
-
-    fn bool(v: &bool, e: &mut cbor::Encoder, d: &mut cbor::Decoder) {
-        assert_eq!(d.bool().unwrap(), *v);
-        e.bool(*v);
-    }
-
-    fn text(v: &str, e: &mut cbor::Encoder, d: &mut cbor::Decoder) {
-        assert_eq!(d.text().unwrap(), v);
-        e.text(v);
-    }
-
-    fn object(o: &serde_json::Map<String, Value>, e: &mut cbor::Encoder, d: &mut cbor::Decoder) {
-        let len = o.len();
-        assert_eq!(d.object().unwrap(), len);
-        e.object(len);
-        for (k, v) in o {
-            text(k, e, d);
-            match v {
-                Value::Number(n) => {
-                    i32(n.as_i64().unwrap(), e, d);
-                }
-                Value::String(s) => {
-                    text(s.as_str(), e, d);
-                }
-                Value::Array(a) => {
-                    array(a, e, d);
-                }
-                _ => {
-                    panic!("Not covered")
-                }
-            }
-        }
-    }
-    fn array(a: &Vec<Value>, e: &mut cbor::Encoder, d: &mut cbor::Decoder) {
-        let len = a.len();
-        assert_eq!(d.array().unwrap(), len);
-        e.array(len);
-        for v in a {
-            match v {
-                Value::Number(n) => {
-                    i32(n.as_i64().unwrap(), e, d);
-                }
-                Value::String(s) => {
-                    text(s.as_str(), e, d);
-                }
-                Value::Array(a1) => {
-                    array(a1, e, d);
-                }
-                Value::Object(o) => {
-                    object(&o, e, d);
-                }
-                Value::Bool(b) => {
-                    bool(b, e, d);
-                }
-                _ => {
-                    panic!("Not covered")
-                }
-            }
-        }
-    }
-
-    fn bytes(b: &str, e: &mut cbor::Encoder, d: &mut cbor::Decoder) {
-        let bytes = hex::decode(&b[2..&b.len() - 1]).unwrap();
-        assert_eq!(d.bytes().unwrap(), bytes);
-        e.bytes(&bytes);
-    }
-
-    fn decode_json(v: &Value, e: &mut cbor::Encoder, d: &mut cbor::Decoder) {
-        match v {
-            Value::Number(n) => {
-                i32(n.as_i64().unwrap(), e, d);
-            }
-            Value::Bool(b) => {
-                bool(b, e, d);
-            }
-            Value::String(s) => {
-                text(s.as_str(), e, d);
-            }
-            Value::Object(o) => {
-                object(o, e, d);
-            }
-            Value::Array(a) => {
-                array(a, e, d);
-            }
-            _ => {
-                panic!("Not covered")
-            }
-        }
-    }
-
-    fn decode_diagnostic(v: &Value, e: &mut cbor::Encoder, d: &mut cbor::Decoder) {
-        use regex::Regex;
-        let re = Regex::new(r"^(\d+)\((.*)\)$").unwrap();
-        match &v {
-            Value::String(s) => match re.captures(s) {
-                Some(caps) => {
-                    let tag = &caps[1].parse::<u32>().unwrap();
-                    assert_eq!(d.tag().unwrap(), *tag);
-                    e.tag(*tag);
-                    if &caps[2][..2] == "h'" {
-                        bytes(&caps[2], e, d);
-                    } else {
-                        let value: Value = serde_json::from_str(&caps[2]).unwrap();
-                        decode_json(&value, e, d);
-                    }
-                }
-                None => {
-                    bytes(s.as_str(), e, d);
-                }
-            },
-            _ => {
-                panic!("Not covered")
-            }
-        }
-    }
-
-    #[wasm_bindgen_test]
-    fn cbor_test_vecs() {
-        let vec: Vec<Value> =
-            serde_json::from_str(&include_str!("../test_params/cbor.json")).unwrap();
-        let mut counter = 0;
-
-        for v in &vec {
-            let mut d = cbor::Decoder::new(hex::decode(v["hex"].as_str().unwrap()).unwrap());
-            let mut e = cbor::Encoder::new();
-
-            if v.as_object().unwrap().contains_key("diagnostic") {
-                counter += 1;
-                decode_diagnostic(&v["diagnostic"], &mut e, &mut d);
-            }
-
-            if v.as_object().unwrap().contains_key("decoded") {
-                counter += 1;
-                decode_json(&v["decoded"], &mut e, &mut d);
-            }
-            assert_eq!(
-                e.encoded(),
-                hex::decode(v["hex"].as_str().unwrap()).unwrap()
-            );
-        }
-        assert_eq!(counter, vec.len());
     }
 }

@@ -1,25 +1,33 @@
 use crate::algs;
 use crate::cbor::{Decoder, Encoder};
+use crate::common::allows;
 use crate::cose_struct;
-use crate::headers;
+use crate::errors::{CoseError, CoseField, CoseResult, CoseResultWithRet};
+use crate::headers::CoseHeader;
 use crate::keys;
 use wasm_bindgen::prelude::*;
 
-const KEY_OPS_SKEY: [i32; 8] = [
-    keys::KEY_OPS_DERIVE_BITS,
-    keys::KEY_OPS_DERIVE,
-    keys::KEY_OPS_DECRYPT,
-    keys::KEY_OPS_ENCRYPT,
-    keys::KEY_OPS_MAC,
-    keys::KEY_OPS_MAC_VERIFY,
-    keys::KEY_OPS_WRAP,
-    keys::KEY_OPS_UNWRAP,
-];
+fn load_key(
+    into: &mut Vec<u8>,
+    checked: bool,
+    is_empty: bool,
+    get: impl FnOnce() -> CoseResultWithRet<Vec<u8>>,
+) -> CoseResult {
+    if checked {
+        *into = get()?;
+    } else if is_empty {
+        *into = get().unwrap_or_default();
+    }
+    Ok(())
+}
 
-#[derive(Clone)]
+/// COSE recipient, signer or counter-signature structure.
 #[wasm_bindgen]
+#[derive(Clone, Default)]
 pub struct CoseAgent {
-    pub(crate) header: headers::CoseHeader,
+    /// Header of the CoseAgent (recipient, signer or counter-signature).
+    #[wasm_bindgen(skip)]
+    pub header: CoseHeader,
     pub(crate) payload: Vec<u8>,
     pub(crate) ph_bstr: Vec<u8>,
     pub(crate) pub_key: Vec<u8>,
@@ -29,323 +37,92 @@ pub struct CoseAgent {
     pub(crate) key_ops: Vec<i32>,
     pub(crate) base_iv: Option<Vec<u8>>,
     pub(crate) enc: bool,
+    pub(crate) v1: bool,
 }
+
+getters! { CoseAgent, clone:
+    /// The signature (signers) or encrypted key (recipients) secured or decoded.
+    payload-> Vec<u8>,
+}
+
+const KEY_OPS_SKEY: [i32; 8] = [
+    keys::KEY_OPS_DERIVE_BITS,
+    keys::KEY_OPS_DERIVE,
+    keys::KEY_OPS_DECRYPT,
+    keys::KEY_OPS_ENCRYPT,
+    keys::KEY_OPS_WRAP,
+    keys::KEY_OPS_UNWRAP,
+    keys::KEY_OPS_MAC_VERIFY,
+    keys::KEY_OPS_MAC,
+];
+
+const SIZE: usize = 3;
 
 #[wasm_bindgen]
 impl CoseAgent {
+    /// Creates an empty CoseAgent structure.
+    #[must_use]
     #[wasm_bindgen(constructor)]
-    pub fn new() -> CoseAgent {
-        CoseAgent {
-            header: headers::CoseHeader::new(),
-            payload: Vec::new(),
-            ph_bstr: Vec::new(),
-            pub_key: Vec::new(),
-            s_key: Vec::new(),
-            context: "".to_string(),
-            crv: None,
-            key_ops: Vec::new(),
-            base_iv: None,
-            enc: false,
-        }
+    pub fn new() -> Self {
+        Self::default()
     }
-    pub fn new_counter_sig() -> CoseAgent {
+
+    /// Creates an empty CoseAgent structure for counter signatures.
+    pub fn new_counter_sig() -> Self {
         CoseAgent {
-            header: headers::CoseHeader::new(),
-            payload: Vec::new(),
-            ph_bstr: Vec::new(),
-            pub_key: Vec::new(),
-            s_key: Vec::new(),
             context: cose_struct::COUNTER_SIGNATURE.to_string(),
-            crv: None,
-            key_ops: Vec::new(),
-            base_iv: None,
-            enc: false,
+            ..Self::default()
         }
     }
-    #[wasm_bindgen(getter)]
-    pub fn header(&self) -> headers::CoseHeader {
+
+    pub fn header(&self) -> CoseHeader {
         self.header.clone()
     }
-    #[wasm_bindgen(setter)]
-    pub fn set_header(&mut self, header: headers::CoseHeader) {
+
+    pub fn set_header(&mut self, header: CoseHeader) {
         self.header = header;
     }
-    #[wasm_bindgen(getter)]
-    pub fn payload(&self) -> Vec<u8> {
-        self.payload.clone()
-    }
-    pub fn ephemeral_key(&mut self, key: &keys::CoseKey, prot: bool, crit: bool) {
-        self.header.ephemeral_key(key, prot, crit);
-    }
-    pub fn static_key(&mut self, key: &keys::CoseKey, prot: bool, crit: bool) {
-        self.header.static_key(key, prot, crit);
-    }
-    pub fn static_kid(&mut self, kid: Vec<u8>, key: &keys::CoseKey, prot: bool, crit: bool) {
-        self.header.set_static_kid(kid, key, prot, crit);
-    }
-    pub(crate) fn sign(
-        &mut self,
-        content: &Vec<u8>,
-        external_aad: &Vec<u8>,
-        body_protected: &Vec<u8>,
-    ) -> Result<(), JsValue> {
-        if !self.key_ops.is_empty() && !self.key_ops.contains(&keys::KEY_OPS_SIGN) {
-            return Err(JsValue::from("Missing Key key_ops_sign"));
-        }
-        self.ph_bstr = self.header.get_protected_bstr(false)?;
-        self.payload = cose_struct::gen_sig(
-            &self.s_key,
-            &self.header.alg.ok_or(JsValue::from("Missing alg"))?,
-            &self.crv,
-            &external_aad,
-            &self.context,
-            &body_protected,
-            &self.ph_bstr,
-            &content,
-        )?;
-        Ok(())
-    }
-    pub(crate) fn verify(
-        &self,
-        content: &Vec<u8>,
-        external_aad: &Vec<u8>,
-        body_protected: &Vec<u8>,
-    ) -> Result<bool, JsValue> {
-        if !self.key_ops.is_empty() && !self.key_ops.contains(&keys::KEY_OPS_VERIFY) {
-            return Err(JsValue::from("Missing Key key_ops_verify"));
-        }
-        Ok(cose_struct::verify_sig(
-            &self.pub_key,
-            &self.header.alg.ok_or(JsValue::from("Missing alg"))?,
-            &self.crv,
-            &external_aad,
-            &self.context,
-            &body_protected,
-            &self.ph_bstr,
-            &content,
-            &self.payload,
-        )?)
-    }
-    pub(crate) fn derive_key(
-        &mut self,
-        cek: &Vec<u8>,
-        size: usize,
-        sender: bool,
-        true_alg: &i32,
-    ) -> Result<Vec<u8>, JsValue> {
-        if self.ph_bstr.is_empty() {
-            self.ph_bstr = self.header.get_protected_bstr(false)?;
-        }
 
-        let alg = self
-            .header
-            .alg
-            .as_ref()
-            .ok_or(JsValue::from("Missing algorithm"))?;
-
-        if algs::A_KW.contains(alg) {
-            if sender {
-                self.payload = algs::aes_key_wrap(&self.s_key, *alg, &cek)?;
-            } else {
-                return Ok(algs::aes_key_unwrap(&self.s_key, *alg, &cek)?);
-            }
-            return Ok(cek.to_vec());
-        } else if algs::RSA_OAEP.contains(alg) {
-            if sender {
-                self.payload = algs::rsa_oaep_enc(&self.pub_key, &cek, alg)?;
-            } else {
-                return Ok(algs::rsa_oaep_dec(&self.s_key, size, &cek, alg)?);
-            }
-            return Ok(cek.to_vec());
-        } else if algs::D_HA.contains(alg) || algs::D_HS.contains(alg) {
-            let mut kdf_context = cose_struct::gen_kdf(
-                true_alg,
-                &self.header.party_u_identity,
-                &self.header.party_u_nonce,
-                &self.header.party_u_other,
-                &self.header.party_v_identity,
-                &self.header.party_v_nonce,
-                &self.header.party_v_other,
-                size as u16 * 8,
-                &self.ph_bstr,
-                &self.header.pub_other,
-                &self.header.priv_info,
-            )?;
-            return Ok(algs::hkdf(
-                size,
-                &self.s_key,
-                self.header.salt.as_ref(),
-                &mut kdf_context,
-                self.header.alg.unwrap(),
-            )?);
-        } else if algs::ECDH_H.contains(alg) || algs::ECDH_A.contains(alg) {
-            let (receiver_key, sender_key, crv_rec, crv_send);
-            if sender {
-                if self.pub_key.is_empty() {
-                    return Err(JsValue::from("Missing key"));
-                }
-                receiver_key = self.pub_key.clone();
-                sender_key = self.header.ecdh_key.get_s_key()?;
-                crv_send = self.header.ecdh_key.crv.unwrap();
-                crv_rec = self.crv.unwrap();
-            } else {
-                if self.s_key.is_empty() {
-                    return Err(JsValue::from("Missing key"));
-                }
-                receiver_key = self.header.ecdh_key.get_pub_key()?;
-                crv_rec = self.crv.unwrap();
-                sender_key = self.s_key.clone();
-                crv_send = self.crv.unwrap();
-            }
-            let shared = algs::ecdh_derive_key(crv_rec, crv_send, &receiver_key, &sender_key)?;
-
-            if algs::ECDH_H.contains(alg) {
-                let mut kdf_context = cose_struct::gen_kdf(
-                    true_alg,
-                    &self.header.party_u_identity,
-                    &self.header.party_u_nonce,
-                    &self.header.party_u_other,
-                    &self.header.party_v_identity,
-                    &self.header.party_v_nonce,
-                    &self.header.party_v_other,
-                    size as u16 * 8,
-                    &self.ph_bstr,
-                    &self.header.pub_other,
-                    &self.header.priv_info,
-                )?;
-                return Ok(algs::hkdf(
-                    size,
-                    &shared,
-                    self.header.salt.as_ref(),
-                    &mut kdf_context,
-                    self.header.alg.unwrap(),
-                )?);
-            } else {
-                let size_akw = algs::get_cek_size(&alg)?;
-
-                let alg_akw;
-                if [algs::ECDH_ES_A128KW, algs::ECDH_SS_A128KW].contains(alg) {
-                    alg_akw = algs::A128KW;
-                } else if [algs::ECDH_ES_A192KW, algs::ECDH_SS_A192KW].contains(alg) {
-                    alg_akw = algs::A192KW;
-                } else {
-                    alg_akw = algs::A256KW;
-                }
-
-                let mut kdf_context = cose_struct::gen_kdf(
-                    &alg_akw,
-                    &self.header.party_u_identity,
-                    &self.header.party_u_nonce,
-                    &self.header.party_u_other,
-                    &self.header.party_v_identity,
-                    &self.header.party_v_nonce,
-                    &self.header.party_v_other,
-                    size_akw as u16 * 8,
-                    &self.ph_bstr,
-                    &self.header.pub_other,
-                    &self.header.priv_info,
-                )?;
-                let kek = algs::hkdf(
-                    size_akw,
-                    &shared,
-                    self.header.salt.as_ref(),
-                    &mut kdf_context,
-                    self.header.alg.unwrap(),
-                )?;
-                if sender {
-                    self.payload = algs::aes_key_wrap(&kek, alg_akw, &cek)?;
-                } else {
-                    return Ok(algs::aes_key_unwrap(&kek, alg_akw, &cek)?);
-                }
-                return Ok(cek.to_vec());
-            }
-        } else {
-            return Err(JsValue::from("Invalid algorithm"));
-        }
-    }
-    pub(crate) fn get_to_sign(
-        &mut self,
-        content: &Vec<u8>,
-        external_aad: &Vec<u8>,
-        body_protected: &Vec<u8>,
-    ) -> Result<Vec<u8>, JsValue> {
-        if self.context != cose_struct::COUNTER_SIGNATURE {
-            return Err("Method only available for COUNTER_SIGNATURE context".into());
-        }
-        self.ph_bstr = self.header.get_protected_bstr(false)?;
-        cose_struct::get_to_sign(
-            &external_aad,
-            cose_struct::COUNTER_SIGNATURE,
-            &body_protected,
-            &self.ph_bstr,
-            &content,
-        )
-    }
-    pub(crate) fn decode(&mut self, d: &mut Decoder) -> Result<(), JsValue> {
-        if !self.ph_bstr.is_empty() {
-            self.header.decode_protected_bstr(self.ph_bstr.clone())?;
-        }
-        self.header
-            .decode_unprotected(d, self.context == cose_struct::COUNTER_SIGNATURE)?;
-        self.payload = d.bytes()?;
-        Ok(())
-    }
-    pub(crate) fn encode(&mut self, e: &mut Encoder) -> Result<(), JsValue> {
-        e.array(3);
-        e.bytes(&self.ph_bstr);
-        self.header.encode_unprotected(e)?;
-        e.bytes(&self.payload);
-        Ok(())
-    }
-    pub fn key(&mut self, key: &keys::CoseKey) -> Result<(), JsValue> {
-        let alg = self.header.alg.ok_or(JsValue::from("Missing algorithm"))?;
+    /// Adds a [cose-key](crate::keys::CoseKey).
+    pub fn key(&mut self, key: &keys::CoseKey) -> CoseResult {
+        let alg = self.header.get_alg()?;
         key.verify_kty()?;
-        if algs::ECDH_ALGS.contains(&alg) {
-            if !keys::ECDH_KTY.contains(key.kty.as_ref().ok_or(JsValue::from("Missing KTY"))?) {
-                return Err(JsValue::from("Invalid KTY"));
-            }
-            if key.alg.is_some() && key.alg.unwrap() != alg {
-                return Err(JsValue::from("Algorithms dont match"));
-            }
-        } else if (alg != algs::DIRECT
-            && !algs::A_KW.contains(&alg)
-            && !algs::RSA_OAEP.contains(&alg))
-            && key.alg.is_some()
-            && key.alg.unwrap() != alg
+        if algs::is_ecdh(alg)
+            && !keys::ECDH_KTY.contains(key.kty.as_ref().ok_or(CoseError::Missing(CoseField::Kty))?)
         {
-            return Err(JsValue::from("Algorithms dont match"));
+            return Err(CoseError::Invalid(CoseField::Kty));
         }
+        if alg != algs::DIRECT
+            && !algs::A_KW.contains(&alg)
+            && !algs::RSA_OAEP.contains(&alg)
+            && key.alg.is_some_and(|key_alg| key_alg != alg)
+        {
+            return Err(CoseError::AlgMismatch);
+        }
+        let is_empty = key.key_ops.is_empty();
+        let check = |ko: &i32| key.key_ops.contains(ko);
         if algs::SIGNING_ALGS.contains(&alg) {
-            if key.key_ops.contains(&keys::KEY_OPS_SIGN) {
-                self.s_key = key.get_s_key()?;
-            }
-            if key.key_ops.contains(&keys::KEY_OPS_VERIFY) {
-                self.pub_key = key.get_pub_key()?;
-            }
-            if key.key_ops.is_empty() {
-                self.s_key = match key.get_s_key() {
-                    Ok(v) => v,
-                    Err(_) => Vec::new(),
-                };
-                self.pub_key = match key.get_pub_key() {
-                    Ok(v) => v,
-                    Err(_) => Vec::new(),
-                };
-            }
+            load_key(
+                &mut self.s_key,
+                check(&keys::KEY_OPS_SIGN),
+                is_empty,
+                || key.get_s_key(),
+            )?;
+            load_key(
+                &mut self.pub_key,
+                check(&keys::KEY_OPS_VERIFY),
+                is_empty,
+                || key.get_pub_key(),
+            )?;
         } else if algs::KEY_DISTRIBUTION_ALGS.contains(&alg) || algs::ENCRYPT_ALGS.contains(&alg) {
-            if KEY_OPS_SKEY.iter().any(|i| key.key_ops.contains(i)) {
-                self.s_key = key.get_s_key()?;
-            }
-            if key.key_ops.is_empty() {
-                self.s_key = match key.get_s_key() {
-                    Ok(v) => v,
-                    Err(_) => Vec::new(),
-                };
-            }
-            if algs::ECDH_ALGS.contains(&alg) || algs::OAEP_ALGS.contains(&alg) {
-                if key.key_ops.is_empty() {
-                    self.pub_key = key.get_pub_key()?;
-                }
+            load_key(
+                &mut self.s_key,
+                KEY_OPS_SKEY.iter().any(check),
+                is_empty,
+                || key.get_s_key(),
+            )?;
+            if is_empty && (algs::is_ecdh(alg) || algs::RSA_OAEP.contains(&alg)) {
+                self.pub_key = key.get_pub_key().unwrap_or_default();
             }
         }
         self.crv = key.crv;
@@ -353,143 +130,294 @@ impl CoseAgent {
         self.key_ops = key.key_ops.clone();
         Ok(())
     }
-    pub fn add_signature(&mut self, signature: Vec<u8>) -> Result<(), JsValue> {
+
+    pub(crate) fn to_be_signed(
+        &self,
+        body_protected: &[u8],
+        external_aad: &[u8],
+        content: &[u8],
+        other: Option<&[u8]>,
+    ) -> CoseResultWithRet<Vec<u8>> {
+        let other = if self.v1 { None } else { other };
+        cose_struct::sign_structure(
+            &self.context,
+            body_protected,
+            &self.ph_bstr,
+            external_aad,
+            content,
+            other,
+        )
+    }
+
+    pub(crate) fn sign(
+        &mut self,
+        content: &[u8],
+        external_aad: &[u8],
+        body_protected: &[u8],
+        other: Option<&[u8]>,
+    ) -> CoseResult {
+        if !allows(&self.key_ops, keys::KEY_OPS_SIGN) {
+            return Err(CoseError::Invalid(CoseField::KeyOp));
+        }
+        self.ph_bstr = self.header.get_protected_bstr(false)?;
+        let to_sign = self.to_be_signed(&body_protected, &external_aad, &content, other)?;
+        self.payload = algs::sign(self.header.get_alg()?, self.crv, &self.s_key, &to_sign)?;
+        Ok(())
+    }
+    pub(crate) fn verify(
+        &self,
+        content: &[u8],
+        external_aad: &[u8],
+        body_protected: &[u8],
+        other: Option<&[u8]>,
+    ) -> CoseResultWithRet<bool> {
+        if !allows(&self.key_ops, keys::KEY_OPS_VERIFY) {
+            return Err(CoseError::Invalid(CoseField::KeyOp));
+        }
+        let to_ver = self.to_be_signed(&body_protected, &external_aad, &content, other)?;
+        algs::verify(
+            self.header.get_alg()?,
+            self.crv,
+            &self.pub_key,
+            &to_ver,
+            &self.payload,
+        )
+    }
+
+    /// Sign and Add a counter signature to the signer/recipient.
+    ///
+    /// - `external_aad`: see [External AAD](crate::message#external-aad).
+    pub fn sign_counter(
+        &mut self,
+        mut counter: CoseAgent,
+        external_aad: Option<Vec<u8>>,
+    ) -> CoseResult {
+        self.require_secured()?;
+        let aad = external_aad.unwrap_or_default();
+        counter.sign(&self.payload, &aad, &self.ph_bstr, None)?;
+        self.add_counter_sig(counter)
+    }
+
+    /// Verifies a counter signature on the respective signer/recipient.
+    ///
+    /// - `i`: Index of the counter signature to verify
+    /// - `external_aad`: see [External AAD](crate::message#external-aad).
+    pub fn verify_counter(
+        &mut self,
+        i: usize,
+        key: &keys::CoseKey,
+        external_aad: Option<Vec<u8>>,
+    ) -> CoseResult {
+        let external_aad = external_aad.as_deref();
+        self.require_secured()?;
+        self.header
+            .counters
+            .get_mut(i)
+            .ok_or(CoseError::Missing(CoseField::CounterSignature))?
+            .key(key)?;
+        let counter = &self.header.counters[i];
+        if !counter.verify(
+            &self.payload,
+            external_aad.unwrap_or_default(),
+            &self.ph_bstr,
+            None,
+        )? {
+            return Err(CoseError::Invalid(CoseField::CounterSignature));
+        }
+        Ok(())
+    }
+
+    /// Adds a counter signature to the CoseAgent.
+    ///
+    /// When a counter signature was produced externally.
+    pub fn add_signature(&mut self, signature: Vec<u8>) -> CoseResult {
         if self.context != cose_struct::COUNTER_SIGNATURE {
-            return Err("Method only available for COUNTER_SIGNATURE context".into());
+            return Err(CoseError::InvalidContext(self.context.clone()));
         }
         self.payload = signature;
         Ok(())
     }
-}
 
-#[cfg(test)]
-mod test_vecs {
-    use crate::agent;
-    use crate::algs;
-    use crate::headers;
-    use crate::keys;
-    use crate::message::CoseMessage;
-    use wasm_bindgen_test::*;
-
-    fn remove_probabilistic(output: &mut Vec<u8>, expected: &mut Vec<u8>, rem: Vec<u8>) {
-        let i = expected.windows(rem.len()).position(|w| w == rem).unwrap();
-        expected.drain(i..i + rem.len());
-        output.drain(i..i + rem.len());
-    }
-
-    pub fn get_test_vec(id: &str) -> Vec<u8> {
-        let test_vecs = include_str!("../test_params/test_vecs.csv");
-        let mut msg = vec![];
-        for line in test_vecs.lines().skip(1) {
-            let kp: Vec<&str> = line.split(',').map(|s| s.trim()).collect();
-            if kp[0] == id {
-                msg = hex::decode(kp[1]).unwrap();
-            }
+    pub(crate) fn get_sign_content(
+        &mut self,
+        content: &[u8],
+        external_aad: &[u8],
+        body_protected: &[u8],
+        other: Option<&[u8]>,
+    ) -> CoseResultWithRet<Vec<u8>> {
+        if self.context != cose_struct::COUNTER_SIGNATURE {
+            return Err(CoseError::InvalidContext(self.context.clone()));
         }
-        msg
+        self.ph_bstr = self.header.get_protected_bstr(false)?;
+        self.to_be_signed(&body_protected, &external_aad, &content, other)
     }
 
-    pub fn get_key(kid: Vec<u8>, public: bool) -> keys::CoseKey {
-        let key_set;
-        if public {
-            key_set = include_str!("../test_params/pub_key_set");
+    /// Returns the content to sign by the counter signature externally.
+    ///
+    /// - `external_aad`: see [External AAD](crate::message#external-aad).
+    pub fn counter_to_sign(
+        &self,
+        counter: &mut CoseAgent,
+        external_aad: Option<Vec<u8>>,
+    ) -> CoseResultWithRet<Vec<u8>> {
+        self.require_secured()?;
+        counter.get_sign_content(
+            &self.payload,
+            &external_aad.unwrap_or_default(),
+            &self.ph_bstr,
+            None,
+        )
+    }
+
+    /// Returns the bytes covered by counter signature `i`, to verify externally.
+    ///
+    /// - `external_aad`: see [External AAD](crate::message#external-aad).
+    pub fn counter_to_verify(
+        &self,
+        i: usize,
+        external_aad: Option<Vec<u8>>,
+    ) -> CoseResultWithRet<Vec<u8>> {
+        self.require_secured()?;
+        self.header
+            .counters
+            .get(i)
+            .ok_or(CoseError::Missing(CoseField::CounterSignature))?
+            .to_be_signed(
+                &self.ph_bstr,
+                &external_aad.unwrap_or_default(),
+                &self.payload,
+                None,
+            )
+    }
+
+    /// Adds an already signed counter signature to the signer/recipient
+    pub fn add_counter_sig(&mut self, counter: CoseAgent) -> CoseResult {
+        self.require_secured()?;
+        self.header.add_counter(counter)
+    }
+
+    fn require_secured(&self) -> CoseResult {
+        if self.enc {
+            Ok(())
         } else {
-            key_set = include_str!("../test_params/priv_key_set");
+            Err(CoseError::NotSecured)
         }
-        let mut cose_ks = keys::CoseKeySet::new();
-        cose_ks.set_bytes(hex::decode(key_set.trim()).unwrap());
-        cose_ks.decode().unwrap();
-        cose_ks.get_key(kid).unwrap()
     }
 
-    #[wasm_bindgen_test]
-    fn c13_external_counter_sig() {
-        let kid = b"11".to_vec();
-        let mut verify = CoseMessage::new_sign();
-        verify.set_bytes(get_test_vec("C13"));
-
-        verify.init_decoder(None).unwrap();
-        let i = verify.get_agent(kid.clone()).unwrap()[0];
-        let key = get_key(kid, true);
-        verify.set_agent_key(i, &key).unwrap();
-
-        verify.decode(None, Some(i)).unwrap();
-
-        let to_verify = verify.get_to_verify(None, 0, None).unwrap();
-        algs::verify(
-            algs::ES256,
-            Some(keys::P_256),
-            &key.get_pub_key().unwrap(),
-            &to_verify,
-            &verify.header.counters[0].payload,
+    fn kdf(&self, sk: &Vec<u8>, size: usize, alg: &i32) -> CoseResultWithRet<Vec<u8>> {
+        let mut context =
+            cose_struct::kdf_structure(alg, &self.header, size as u16 * 8, &self.ph_bstr)?;
+        algs::hkdf(
+            size,
+            sk,
+            self.header.salt.as_ref(),
+            &mut context,
+            self.header.get_alg()?,
         )
-        .unwrap();
     }
 
-    #[wasm_bindgen_test]
-    fn prod_c13_external_counter_sig() {
-        let kid = b"11".to_vec();
-        let payload = b"This is the content.".to_vec();
-        let mut sign = CoseMessage::new_sign();
-        sign.set_payload(payload);
+    fn ecdh(&self, sender: bool) -> CoseResultWithRet<Vec<u8>> {
+        let crv = self.crv.ok_or(CoseError::Missing(CoseField::Crv))?;
+        let (public, private, crv_pub, crv_priv) = if sender {
+            if self.pub_key.is_empty() {
+                return Err(CoseError::MissingKey);
+            }
+            let (private, crv_priv) = if self.header.x5_private.is_empty() {
+                let ecdh_crv = self
+                    .header
+                    .ecdh_key
+                    .crv
+                    .ok_or(CoseError::Missing(CoseField::Crv))?;
+                (self.header.ecdh_key.get_s_key()?, Some(ecdh_crv))
+            } else {
+                (self.header.x5_private.clone(), None)
+            };
+            (self.pub_key.clone(), private, Some(crv), crv_priv)
+        } else {
+            if self.s_key.is_empty() {
+                return Err(CoseError::MissingKey);
+            }
+            let (public, crv_public) = match &self.header.x5chain_sender {
+                Some(chain) => {
+                    algs::verify_chain(chain)?;
+                    let cert = chain
+                        .first()
+                        .ok_or(CoseError::Missing(CoseField::X5ChainSender))?;
+                    (cert.clone(), None)
+                }
+                None => (self.header.ecdh_key.get_pub_key()?, Some(crv)),
+            };
+            (public, self.s_key.clone(), crv_public, Some(crv))
+        };
+        algs::ecdh_derive_key(crv_pub, crv_priv, &public, &private)
+    }
 
-        let mut header = headers::CoseHeader::new();
-        header.set_kid(kid.clone(), false, false);
-        header.set_alg(algs::ES256, true, false);
+    pub(crate) fn derive_key(
+        &mut self,
+        cek: &Vec<u8>,
+        size: usize,
+        sender: bool,
+        true_alg: &i32,
+    ) -> CoseResultWithRet<Vec<u8>> {
+        if self.ph_bstr.is_empty() {
+            self.ph_bstr = self.header.get_protected_bstr(false)?;
+        }
+        let alg = self.header.get_alg()?;
+        if algs::A_KW.contains(&alg) {
+            if !sender {
+                return Ok(algs::aes_key_unwrap(&self.s_key, size, &cek)?);
+            }
+            self.payload = algs::aes_key_wrap(&self.s_key, size, &cek)?;
+            return Ok(cek.clone());
+        } else if algs::RSA_OAEP.contains(&alg) {
+            if !sender {
+                return algs::rsa_oaep_dec(&self.s_key, size, &cek, alg);
+            }
+            self.payload = algs::rsa_oaep_enc(&self.pub_key, &cek, alg)?;
+            return Ok(cek.clone());
+        } else if algs::DIRECT_HKDF.contains(&alg) {
+            return self.kdf(&self.s_key, size, true_alg);
+        } else if algs::ECDH_H.contains(&alg) || algs::ECDH_A.contains(&alg) {
+            let shared = self.ecdh(sender)?;
+            if algs::ECDH_H.contains(&alg) {
+                return self.kdf(&shared, size, true_alg);
+            } else {
+                let alg_akw = match alg {
+                    algs::ECDH_ES_A128KW | algs::ECDH_SS_A128KW => algs::A128KW,
+                    algs::ECDH_ES_A192KW | algs::ECDH_SS_A192KW => algs::A192KW,
+                    algs::ECDH_ES_A256KW | algs::ECDH_SS_A256KW => algs::A256KW,
+                    _ => return Err(CoseError::Invalid(CoseField::Alg)),
+                };
 
-        let mut key = get_key(kid.clone(), false);
+                let kek = self.kdf(&shared, algs::get_cek_size(alg)?, &alg_akw)?;
+                if !sender {
+                    return algs::aes_key_unwrap(&kek, size, &cek);
+                }
+                self.payload = algs::aes_key_wrap(&kek, size, &cek)?;
+                return Ok(cek.clone());
+            }
+        } else {
+            return Err(CoseError::Invalid(CoseField::Alg));
+        }
+    }
 
-        let mut agent = agent::CoseAgent::new();
-        agent.set_header(header);
-        agent.key(&key).unwrap();
+    pub(crate) fn decode(&mut self, d: &mut Decoder) -> CoseResult {
+        if !self.ph_bstr.is_empty() {
+            self.header.decode_protected_bstr(&self.ph_bstr)?;
+        }
+        self.header
+            .decode_unprotected(d, self.context == cose_struct::COUNTER_SIGNATURE)?;
+        self.payload = d.bytes()?;
+        self.header.labels_found.clear();
+        Ok(())
+    }
 
-        sign.add_agent(&mut agent).unwrap();
-        sign.secure_content(None).unwrap();
-
-        let mut counter = agent::CoseAgent::new_counter_sig();
-
-        let mut header = headers::CoseHeader::new();
-        header.set_kid(kid.clone(), false, false);
-        header.set_alg(algs::ES256, true, false);
-
-        counter.set_header(header);
-
-        let to_sign = sign.get_to_sign(None, &mut counter, None).unwrap();
-
-        let payload = algs::sign(
-            algs::ES256,
-            Some(keys::P_256),
-            &key.get_s_key().unwrap(),
-            &to_sign,
-        )
-        .unwrap();
-
-        counter.add_signature(payload).unwrap();
-
-        sign.add_counter_sig(counter, None).unwrap();
-
-        let mut output = sign.encode(true).unwrap();
-        let mut expected = get_test_vec("C13");
-
-        // Remove probabilistic
-        remove_probabilistic(&mut output, &mut expected, hex::decode("5ac05e289d5d0e1b0a7f048a5d2b643813ded50bc9e49220f4f7278f85f19d4a77d655c9d3b51e805a74b099e1e085aacd97fc29d72f887e8802bb6650cceb2c").unwrap());
-        remove_probabilistic(&mut output, &mut expected, hex::decode("e2aeafd40d69d19dfe6e52077c5d7ff4e408282cbefb5d06cbf414af2e19d982ac45ac98b8544c908b4507de1e90b717c3d34816fe926a2b98f53afd2fa0f30a").unwrap());
-
-        assert_eq!(output, expected);
-
-        // Verify
-        let mut verify = CoseMessage::new_sign();
-        verify.set_bytes(sign.bytes);
-
-        verify.init_decoder(None).unwrap();
-        let i = verify.get_agent(kid.clone()).unwrap()[0];
-        key = get_key(kid, true);
-        verify.set_agent_key(i, &key).unwrap();
-
-        verify.decode(None, Some(i)).unwrap();
-
-        let counter = verify.counter(b"11".to_vec(), None).unwrap()[0];
-        verify.set_counter_key(counter, None, &key).unwrap();
-        verify.counters_verify(None, counter, None).unwrap();
+    pub(crate) fn encode(&mut self, e: &mut Encoder) -> CoseResult {
+        e.array(SIZE);
+        e.bytes(&self.ph_bstr);
+        self.header.encode_unprotected(e)?;
+        e.bytes(&self.payload);
+        self.header.labels_found.clear();
+        Ok(())
     }
 }

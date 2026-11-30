@@ -1,101 +1,134 @@
-use crate::cbor::{Decoder, Encoder, CBOR_FALSE, CBOR_TRUE};
-use crate::headers;
-use js_sys::{Array, Uint8Array};
+use crate::algs::{rsa_private_der, rsa_public_der};
+use crate::cbor::{Decoder, Encoder, Type};
+use crate::common::{get_alg_id, get_crv_id, get_key_op_id, get_kty_id, required, text_int_to_id};
+use crate::errors::{CoseError, CoseField, CoseResult, CoseResultWithRet};
+use js_sys::Uint8Array;
 use wasm_bindgen::prelude::*;
 
 pub(crate) const ECDH_KTY: [i32; 2] = [OKP, EC2];
-pub(crate) const D: i32 = -4;
-pub(crate) const Y: i32 = -3;
-pub(crate) const X: i32 = -2;
-pub(crate) const CRV_K: i32 = -1;
-pub(crate) const KTY: i32 = 1;
-pub(crate) const KID: i32 = 2;
-pub(crate) const ALG: i32 = 3;
-pub(crate) const KEY_OPS: i32 = 4;
-pub(crate) const BASE_IV: i32 = 5;
 
-pub(crate) const N: i32 = -1;
-pub(crate) const E: i32 = -2;
-pub(crate) const RSA_D: i32 = -3;
-pub(crate) const P: i32 = -4;
-pub(crate) const Q: i32 = -5;
-pub(crate) const DP: i32 = -6;
-pub(crate) const DQ: i32 = -7;
-pub(crate) const QINV: i32 = -8;
-pub(crate) const OTHER: i32 = -9;
-pub(crate) const RI: i32 = -10;
-pub(crate) const DI: i32 = -11;
-pub(crate) const TI: i32 = -12;
+//COMMON PARAMETERS
+pub const D: i32 = -4;
+pub const Y: i32 = -3;
+pub const X: i32 = -2;
+pub const CRV_K: i32 = -1;
+pub const KTY: i32 = 1;
+pub const KID: i32 = 2;
+pub const ALG: i32 = 3;
+pub const KEY_OPS: i32 = 4;
+pub const BASE_IV: i32 = 5;
 
-pub(crate) const OKP: i32 = 1;
-pub(crate) const EC2: i32 = 2;
-pub(crate) const RSA: i32 = 3;
-pub(crate) const SYMMETRIC: i32 = 4;
-pub(crate) const RESERVED: i32 = 0;
+//RSA PARAMETERS
+pub const N: i32 = -1;
+pub const E: i32 = -2;
+pub const RSA_D: i32 = -3;
+pub const P: i32 = -4;
+pub const Q: i32 = -5;
+pub const DP: i32 = -6;
+pub const DQ: i32 = -7;
+pub const QINV: i32 = -8;
+pub const OTHER: i32 = -9;
+pub const RI: i32 = -10;
+pub const DI: i32 = -11;
+pub const TI: i32 = -12;
+
+//KEY TYPES
+cose_ids! {
+    Kty {
+        OKP = 1,
+        EC2 = 2,
+        RSA = 3,
+        SYMMETRIC = 4,
+        RESERVED = 0,
+    }
+}
 pub(crate) const KTY_ALL: [i32; 5] = [RESERVED, OKP, EC2, RSA, SYMMETRIC];
-pub(crate) const KTY_NAMES: [&str; 5] = ["Reserved", "OKP", "EC2", "RSA", "Symmetric"];
-
-pub(crate) const KEY_OPS_SIGN: i32 = 1;
-pub(crate) const KEY_OPS_VERIFY: i32 = 2;
-pub(crate) const KEY_OPS_ENCRYPT: i32 = 3;
-pub(crate) const KEY_OPS_DECRYPT: i32 = 4;
-pub(crate) const KEY_OPS_WRAP: i32 = 5;
-pub(crate) const KEY_OPS_UNWRAP: i32 = 6;
-pub(crate) const KEY_OPS_DERIVE: i32 = 7;
-pub(crate) const KEY_OPS_DERIVE_BITS: i32 = 8;
-pub(crate) const KEY_OPS_MAC: i32 = 9;
-pub(crate) const KEY_OPS_MAC_VERIFY: i32 = 10;
-pub(crate) const KEY_OPS_ALL: [i32; 10] = [
-    KEY_OPS_SIGN,
-    KEY_OPS_VERIFY,
-    KEY_OPS_ENCRYPT,
-    KEY_OPS_DECRYPT,
-    KEY_OPS_WRAP,
-    KEY_OPS_UNWRAP,
-    KEY_OPS_DERIVE,
-    KEY_OPS_DERIVE_BITS,
-    KEY_OPS_MAC,
-    KEY_OPS_MAC_VERIFY,
-];
-pub(crate) const KEY_OPS_NAMES: [&str; 10] = [
-    "sign",
-    "verify",
-    "encrypt",
-    "decrypt",
-    "wrap key",
-    "unwrap key",
-    "derive key",
-    "derive bits",
-    "MAC create",
-    "MAC verify",
+pub(crate) const KTY_NAMES: &[(&str, i32)] = &[
+    ("Reserved", RESERVED),
+    ("OKP", OKP),
+    ("EC2", EC2),
+    ("RSA", RSA),
+    ("Symmetric", SYMMETRIC),
 ];
 
-pub(crate) const P_256: i32 = 1;
-pub const SECP256K1: i32 = 8;
-pub(crate) const P_384: i32 = 2;
-pub(crate) const P_521: i32 = 3;
-pub(crate) const X25519: i32 = 4;
-pub(crate) const X448: i32 = 5;
-pub(crate) const ED25519: i32 = 6;
-pub(crate) const ED448: i32 = 7;
-pub(crate) const CURVES_ALL: [i32; 8] =
-    [P_256, P_384, P_521, X25519, X448, ED25519, ED448, SECP256K1];
-const EC2_CRVS: [i32; 4] = [P_256, P_384, P_521, SECP256K1];
-pub(crate) const CURVES_NAMES: [&str; 8] = [
-    "P-256",
-    "P-384",
-    "P-521",
-    "X25519",
-    "X448",
-    "Ed25519",
-    "Ed448",
-    "secp256k1",
+//KEY OPERATIONS
+cose_ids! {
+    KeyOp {
+        KEY_OPS_SIGN = 1,
+        KEY_OPS_VERIFY = 2,
+        KEY_OPS_ENCRYPT = 3,
+        KEY_OPS_DECRYPT = 4,
+        KEY_OPS_WRAP = 5,
+        KEY_OPS_UNWRAP = 6,
+        KEY_OPS_DERIVE = 7,
+        KEY_OPS_DERIVE_BITS = 8,
+        KEY_OPS_MAC = 9,
+        KEY_OPS_MAC_VERIFY = 10,
+    }
+}
+pub(crate) const KEY_OP_NAMES: &[(&str, i32)] = &[
+    ("sign", KEY_OPS_SIGN),
+    ("verify", KEY_OPS_VERIFY),
+    ("encrypt", KEY_OPS_ENCRYPT),
+    ("decrypt", KEY_OPS_DECRYPT),
+    ("wrap key", KEY_OPS_WRAP),
+    ("unwrap key", KEY_OPS_UNWRAP),
+    ("derive key", KEY_OPS_DERIVE),
+    ("derive bits", KEY_OPS_DERIVE_BITS),
+    ("MAC create", KEY_OPS_MAC),
+    ("MAC verify", KEY_OPS_MAC_VERIFY),
 ];
 
-#[derive(Clone)]
+//CURVES
+cose_ids! {
+    Crv {
+        P_256 = 1,
+        P_384 = 2,
+        P_521 = 3,
+        X25519 = 4,
+        X448 = 5,
+        ED25519 = 6,
+        ED448 = 7,
+        SECP256K1 = 8,
+    }
+}
+pub(crate) const EC2_CRVS: [i32; 4] = [P_256, P_384, P_521, SECP256K1];
+pub(crate) const CURVE_NAMES: &[(&str, i32)] = &[
+    ("P-256", P_256),
+    ("P-384", P_384),
+    ("P-521", P_521),
+    ("X25519", X25519),
+    ("X448", X448),
+    ("Ed25519", ED25519),
+    ("Ed448", ED448),
+    ("secp256k1", SECP256K1),
+];
+
+fn require(fields: &[(&Option<Vec<u8>>, CoseField)]) -> CoseResult {
+    match fields.iter().find(|(v, _)| v.is_none()) {
+        Some((_, f)) => Err(CoseError::Missing(*f)),
+        None => Ok(()),
+    }
+}
+
+fn not_allowed(fields: &[(&Option<Vec<u8>>, CoseField)]) -> CoseResult {
+    match fields.iter().find(|(v, _)| v.is_some()) {
+        Some((_, f)) => Err(CoseError::Invalid(*f)),
+        None => Ok(()),
+    }
+}
+
+pub(crate) fn required_bytes(field: &Option<Vec<u8>>, name: CoseField) -> CoseResultWithRet<&[u8]> {
+    required(field, name).map(Vec::as_slice)
+}
+
+/// cose-key structure.
 #[wasm_bindgen]
+#[derive(Clone, Default)]
 pub struct CoseKey {
-    pub(crate) bytes: Vec<u8>,
+    /// cose-key encoded bytes.
+    #[wasm_bindgen(getter_with_clone)]
+    pub bytes: Vec<u8>,
     used: Vec<i32>,
     pub(crate) kty: Option<i32>,
     pub(crate) base_iv: Option<Vec<u8>>,
@@ -119,241 +152,65 @@ pub struct CoseKey {
     pub(crate) other: Option<Vec<Vec<Vec<u8>>>>,
 }
 
+getters! { CoseKey, clone:
+    /// Key type.
+    kty -> Option<i32>,
+    /// Algorithm the key is restricted to.
+    alg -> Option<i32>,
+    /// EC2/OKP curve
+    crv -> Option<i32>,
+    /// Sign bit of the y-coordinate for compressed EC2 points.
+    y_parity-> Option<bool>,
+    /// Permitted key operations
+    key_ops -> Vec<i32>,
+    /// Key Identifier.
+    kid -> Option<Vec<u8>>,
+    /// Base initialization vector.
+    base_iv -> Option<Vec<u8>>,
+    /// EC2/OKP x-coordinate.
+    x -> Option<Vec<u8>>,
+    /// EC2 y-coordinate.
+    y -> Option<Vec<u8>>,
+    /// EC2/OKP private key.
+    d -> Option<Vec<u8>>,
+    /// Symmetric key.
+    k -> Option<Vec<u8>>,
+    /// RSA modulus.
+    n -> Option<Vec<u8>>,
+    /// RSA public exponent.
+    e -> Option<Vec<u8>>,
+    /// RSA private exponent.
+    rsa_d -> Option<Vec<u8>>,
+    /// RSA first prime factor.
+    p -> Option<Vec<u8>>,
+    /// RSA second prime factor.
+    q -> Option<Vec<u8>>,
+    /// RSA first factor CRT exponent.
+    dp -> Option<Vec<u8>>,
+    /// RSA second factor CRT exponent.
+    dq -> Option<Vec<u8>>,
+    /// RSA first CRT coefficient.
+    qinv -> Option<Vec<u8>>,
+}
+
 #[wasm_bindgen]
 impl CoseKey {
+    /// Creates an empty CoseKey structure
+    #[must_use]
     #[wasm_bindgen(constructor)]
-    pub fn new() -> CoseKey {
-        CoseKey {
-            bytes: Vec::new(),
-            used: Vec::new(),
-            key_ops: Vec::new(),
-            base_iv: None,
-            kty: None,
-            alg: None,
-            x: None,
-            y: None,
-            y_parity: None,
-            d: None,
-            k: None,
-            kid: None,
-            crv: None,
-            n: None,
-            e: None,
-            rsa_d: None,
-            p: None,
-            q: None,
-            dp: None,
-            dq: None,
-            qinv: None,
-            other: None,
-        }
+    pub fn new() -> Self {
+        Self::default()
     }
 
     #[wasm_bindgen(getter)]
-    pub fn bytes(&self) -> Vec<u8> {
-        self.bytes.clone()
+    pub fn other(&self) -> Option<Vec<js_sys::Array>> {
+        self.other.as_ref().map(|primes| {
+            primes
+                .iter()
+                .map(|p| p.iter().map(|v| Uint8Array::from(v.as_slice())).collect())
+                .collect()
+        })
     }
-    #[wasm_bindgen(setter)]
-    pub fn set_bytes(&mut self, bytes: Vec<u8>) {
-        self.bytes = bytes;
-    }
-    #[wasm_bindgen(getter)]
-    pub fn kty(&self) -> Option<i32> {
-        self.kty.clone()
-    }
-    #[wasm_bindgen(setter)]
-    pub fn set_kty(&mut self, kty: Option<i32>) {
-        self.reg_label(KTY);
-        self.kty = kty;
-    }
-    #[wasm_bindgen(getter)]
-    pub fn base_iv(&self) -> Option<Vec<u8>> {
-        self.base_iv.clone()
-    }
-    #[wasm_bindgen(setter)]
-    pub fn set_base_iv(&mut self, base_iv: Option<Vec<u8>>) {
-        self.reg_label(BASE_IV);
-        self.base_iv = base_iv;
-    }
-    #[wasm_bindgen(getter)]
-    pub fn key_ops(&self) -> Vec<i32> {
-        self.key_ops.clone()
-    }
-    #[wasm_bindgen(setter)]
-    pub fn set_key_ops(&mut self, key_ops: Vec<i32>) {
-        self.reg_label(KEY_OPS);
-        self.key_ops = key_ops;
-    }
-    #[wasm_bindgen(getter)]
-    pub fn alg(&self) -> Option<i32> {
-        self.alg.clone()
-    }
-    #[wasm_bindgen(setter)]
-    pub fn set_alg(&mut self, alg: Option<i32>) {
-        self.reg_label(ALG);
-        self.alg = alg;
-    }
-    #[wasm_bindgen(getter)]
-    pub fn x(&self) -> Option<Vec<u8>> {
-        self.x.clone()
-    }
-    #[wasm_bindgen(setter)]
-    pub fn set_x(&mut self, x: Option<Vec<u8>>) {
-        self.reg_label(X);
-        self.x = x;
-    }
-    #[wasm_bindgen(getter)]
-    pub fn y(&self) -> Option<Vec<u8>> {
-        self.y.clone()
-    }
-    #[wasm_bindgen(setter)]
-    pub fn set_y(&mut self, y: Option<Vec<u8>>) {
-        self.y_parity = None;
-        self.reg_label(Y);
-        self.y = y;
-    }
-    #[wasm_bindgen(getter)]
-    pub fn y_parity(&self) -> Option<bool> {
-        self.y_parity.clone()
-    }
-    #[wasm_bindgen(setter)]
-    pub fn set_y_parity(&mut self, parity: Option<bool>) {
-        self.y = None;
-        self.reg_label(Y);
-        self.y_parity = parity;
-    }
-    #[wasm_bindgen(getter)]
-    pub fn d(&self) -> Option<Vec<u8>> {
-        self.d.clone()
-    }
-    #[wasm_bindgen(setter)]
-    pub fn set_d(&mut self, d: Option<Vec<u8>>) {
-        self.reg_label(D);
-        self.d = d;
-    }
-    #[wasm_bindgen(getter)]
-    pub fn k(&self) -> Option<Vec<u8>> {
-        self.k.clone()
-    }
-    #[wasm_bindgen(setter)]
-    pub fn set_k(&mut self, k: Option<Vec<u8>>) {
-        self.reg_label(CRV_K);
-        self.k = k;
-    }
-    #[wasm_bindgen(getter)]
-    pub fn kid(&self) -> Option<Vec<u8>> {
-        self.kid.clone()
-    }
-    #[wasm_bindgen(setter)]
-    pub fn set_kid(&mut self, kid: Option<Vec<u8>>) {
-        self.reg_label(KID);
-        self.kid = kid;
-    }
-    #[wasm_bindgen(getter)]
-    pub fn crv(&self) -> Option<i32> {
-        self.crv.clone()
-    }
-    #[wasm_bindgen(setter)]
-    pub fn set_crv(&mut self, crv: Option<i32>) {
-        self.reg_label(CRV_K);
-        self.crv = crv;
-    }
-    #[wasm_bindgen(getter)]
-    pub fn n(&self) -> Option<Vec<u8>> {
-        self.n.clone()
-    }
-    #[wasm_bindgen(setter)]
-    pub fn set_n(&mut self, n: Option<Vec<u8>>) {
-        self.reg_label(N);
-        self.n = n;
-    }
-    #[wasm_bindgen(getter)]
-    pub fn e(&self) -> Option<Vec<u8>> {
-        self.e.clone()
-    }
-    #[wasm_bindgen(setter)]
-    pub fn set_e(&mut self, e: Option<Vec<u8>>) {
-        self.reg_label(E);
-        self.e = e;
-    }
-    #[wasm_bindgen(getter)]
-    pub fn rsa_d(&self) -> Option<Vec<u8>> {
-        self.rsa_d.clone()
-    }
-    #[wasm_bindgen(setter)]
-    pub fn set_rsa_d(&mut self, rsa_d: Option<Vec<u8>>) {
-        self.reg_label(RSA_D);
-        self.rsa_d = rsa_d;
-    }
-    #[wasm_bindgen(getter)]
-    pub fn p(&self) -> Option<Vec<u8>> {
-        self.p.clone()
-    }
-    #[wasm_bindgen(setter)]
-    pub fn set_p(&mut self, p: Option<Vec<u8>>) {
-        self.reg_label(P);
-        self.p = p;
-    }
-    #[wasm_bindgen(getter)]
-    pub fn q(&self) -> Option<Vec<u8>> {
-        self.q.clone()
-    }
-    #[wasm_bindgen(setter)]
-    pub fn set_q(&mut self, q: Option<Vec<u8>>) {
-        self.reg_label(Q);
-        self.q = q;
-    }
-    #[wasm_bindgen(getter)]
-    pub fn dp(&self) -> Option<Vec<u8>> {
-        self.dp.clone()
-    }
-    #[wasm_bindgen(setter)]
-    pub fn set_dp(&mut self, dp: Option<Vec<u8>>) {
-        self.reg_label(DP);
-        self.dp = dp;
-    }
-    #[wasm_bindgen(getter)]
-    pub fn dq(&self) -> Option<Vec<u8>> {
-        self.dq.clone()
-    }
-    #[wasm_bindgen(setter)]
-    pub fn set_dq(&mut self, dq: Option<Vec<u8>>) {
-        self.reg_label(DQ);
-        self.dq = dq;
-    }
-    #[wasm_bindgen(getter)]
-    pub fn qinv(&self) -> Option<Vec<u8>> {
-        self.qinv.clone()
-    }
-    #[wasm_bindgen(setter)]
-    pub fn set_qinv(&mut self, qinv: Option<Vec<u8>>) {
-        self.reg_label(QINV);
-        self.qinv = qinv;
-    }
-    #[wasm_bindgen(getter)]
-    pub fn other(&self) -> Option<Array> {
-        match &self.other {
-            Some(v) => Some(
-                v.into_iter()
-                    .map(|primes| {
-                        primes
-                            .into_iter()
-                            .map(|prime| Uint8Array::from(&prime[..]))
-                            .collect::<Array>()
-                    })
-                    .collect::<Array>(),
-            ),
-            None => None,
-        }
-    }
-
-    pub fn add_other_prime(&mut self, ri: Vec<u8>, di: Vec<u8>, ti: Vec<u8>) {
-        self.reg_label(OTHER);
-        self.other
-            .get_or_insert_with(Vec::new)
-            .push([ri, di, ti].to_vec());
-    }
-
     fn reg_label(&mut self, label: i32) {
         self.used.retain(|&x| x != label);
         self.used.push(label);
@@ -363,273 +220,324 @@ impl CoseKey {
         self.used.retain(|&x| x != label);
     }
 
-    pub(crate) fn verify_curve(&self) -> Result<(), JsValue> {
-        let kty = self.kty.ok_or(JsValue::from("MissingKTY"))?;
+    /// Sets the algorithm identifier
+    pub fn set_alg(&mut self, alg: i32) {
+        self.reg_label(ALG);
+        self.alg = Some(alg);
+    }
+
+    /// Sets the Key Type
+    pub fn set_kty(&mut self, kty: i32) {
+        self.reg_label(KTY);
+        self.kty = Some(kty);
+    }
+    /// Removes the algorithm identifier
+    pub fn unset_alg(&mut self) {
+        self.remove_label(ALG);
+        self.alg = None;
+    }
+
+    /// Sets the key ID
+    pub fn set_kid(&mut self, kid: Vec<u8>) {
+        self.reg_label(KID);
+        self.kid = Some(kid.into());
+    }
+
+    /// Sets the key operations
+    pub fn set_key_ops(&mut self, key_ops: Vec<i32>) {
+        self.reg_label(KEY_OPS);
+        self.key_ops = key_ops.into();
+    }
+
+    /// Sets the base IV
+    pub fn set_base_iv(&mut self, base_iv: Vec<u8>) {
+        self.reg_label(BASE_IV);
+        self.base_iv = Some(base_iv.into());
+    }
+
+    /// Sets the EC2/OKP curve
+    pub fn set_crv(&mut self, crv: i32) {
+        self.reg_label(CRV_K);
+        self.crv = Some(crv);
+    }
+
+    /// Sets the EC2/OKP X-coordinate
+    pub fn set_x(&mut self, x: Vec<u8>) {
+        self.reg_label(X);
+        self.x = Some(x.into());
+    }
+
+    /// Sets the EC2 Y-coordinate
+    pub fn set_y(&mut self, y: Vec<u8>) {
+        self.y_parity = None;
+        self.reg_label(Y);
+        self.y = Some(y.into());
+    }
+
+    /// Sets the sign bit of the y-coordinate for compressed EC2 points.
+    pub fn set_y_parity(&mut self, parity: bool) {
+        self.y = None;
+        self.reg_label(Y);
+        self.y_parity = Some(parity);
+    }
+
+    /// Sets the EC2/OKP private key.
+    pub fn set_d(&mut self, d: Vec<u8>) {
+        self.reg_label(D);
+        self.d = Some(d.into());
+    }
+
+    /// Sets the symmetric key
+    pub fn set_k(&mut self, k: Vec<u8>) {
+        self.reg_label(CRV_K);
+        self.k = Some(k.into());
+    }
+
+    /// Sets RSA modulus
+    pub fn set_n(&mut self, n: Vec<u8>) {
+        self.reg_label(N);
+        self.n = Some(n.into());
+    }
+
+    /// Sets RSA public exponent
+    pub fn set_e(&mut self, e: Vec<u8>) {
+        self.reg_label(E);
+        self.e = Some(e.into());
+    }
+
+    /// Sets RSA private exponent
+    pub fn set_rsa_d(&mut self, rsa_d: Vec<u8>) {
+        self.reg_label(RSA_D);
+        self.rsa_d = Some(rsa_d.into());
+    }
+
+    /// Sets RSA first prime factor.
+    pub fn set_p(&mut self, p: Vec<u8>) {
+        self.reg_label(P);
+        self.p = Some(p.into());
+    }
+
+    /// Sets RSA second prime factor.
+    pub fn set_q(&mut self, q: Vec<u8>) {
+        self.reg_label(Q);
+        self.q = Some(q.into());
+    }
+
+    /// Sets RSA first factor CRT exponent.
+    pub fn set_dp(&mut self, dp: Vec<u8>) {
+        self.reg_label(DP);
+        self.dp = Some(dp.into());
+    }
+
+    /// Sets RSA second factor CRT exponent.
+    pub fn set_dq(&mut self, dq: Vec<u8>) {
+        self.reg_label(DQ);
+        self.dq = Some(dq.into());
+    }
+
+    /// Sets RSA first CRT coefficient.
+    pub fn set_qinv(&mut self, qinv: Vec<u8>) {
+        self.reg_label(QINV);
+        self.qinv = Some(qinv.into());
+    }
+
+    /// Sets RSA other primes information, as (r_i, d_i, t_i) triples.
+    pub fn set_other(&mut self, other: Vec<js_sys::Array>) -> CoseResult {
+        let other = other
+            .iter()
+            .map(|prime| {
+                prime
+                    .iter()
+                    .map(|v| v.dyn_into::<Uint8Array>().map(|a| a.to_vec()))
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| CoseError::Invalid(CoseField::OtherPrimes))?;
+        self.reg_label(OTHER);
+        self.other = Some(other.into());
+        Ok(())
+    }
+
+    pub(crate) fn verify_curve(&self) -> CoseResult {
+        let kty = self.kty.ok_or(CoseError::Missing(CoseField::Kty))?;
         if kty == SYMMETRIC || kty == RSA {
             return Ok(());
         }
-        let crv = self.crv.ok_or(JsValue::from("MissingCRV"))?;
+        let crv = self.crv.ok_or(CoseError::Missing(CoseField::Crv))?;
 
         if kty == OKP && [ED25519, ED448, X25519, X448].contains(&crv) {
             Ok(())
         } else if kty == EC2 && EC2_CRVS.contains(&crv) {
             Ok(())
         } else {
-            Err(JsValue::from("InvalidCRV"))
+            Err(CoseError::Invalid(CoseField::Crv))
         }
     }
 
-    pub(crate) fn verify_kty(&self) -> Result<(), JsValue> {
-        if !KTY_ALL.contains(&self.kty.ok_or(JsValue::from("MissingKTY"))?) {
-            return Err(JsValue::from("InvalidKTY"));
+    pub(crate) fn verify_kty(&self) -> CoseResult {
+        if !KTY_ALL.contains(&self.kty.ok_or(CoseError::Missing(CoseField::Kty))?) {
+            return Err(CoseError::Invalid(CoseField::Kty));
         }
         self.verify_curve()?;
         Ok(())
     }
 
-    pub fn encode(&mut self) -> Result<(), JsValue> {
+    /// Encodes the cose-Key.
+    pub fn encode(&mut self) -> CoseResult {
         let mut e = Encoder::new();
-        if self.alg != None {
+        if self.alg.is_some() {
             self.verify_kty()?;
         } else {
             self.verify_curve()?;
         }
         self.encode_key(&mut e)?;
-        self.bytes = e.encoded();
+        self.bytes = e.into_bytes();
         Ok(())
     }
-    pub(crate) fn verify_key_ops(&self) -> Result<(), JsValue> {
-        let kty = self.kty.ok_or(JsValue::from("Missing KTY"))?;
-        if !self.key_ops.is_empty() {
-            match kty {
-                EC2 | OKP => {
-                    if self.key_ops.contains(&KEY_OPS_VERIFY) {
-                        if self.x == None {
-                            return Err(JsValue::from("Missing X parameter"));
-                        } else if kty == EC2 && self.y.is_none() && self.y_parity.is_none() {
-                            return Err(JsValue::from("Missing Y parameter"));
-                        } else if self.crv == None {
-                            return Err(JsValue::from("Missing Curve"));
-                        }
-                    }
-                    if self.key_ops.contains(&KEY_OPS_SIGN)
-                        || self.key_ops.contains(&KEY_OPS_DERIVE)
-                        || self.key_ops.contains(&KEY_OPS_DERIVE_BITS)
-                    {
-                        if self.d == None {
-                            return Err(JsValue::from("Missing D parameter"));
-                        } else if self.crv == None {
-                            return Err(JsValue::from("Missing Curve"));
-                        }
+
+    pub(crate) fn verify_key_ops(&self) -> CoseResult {
+        let kty = self.kty.ok_or(CoseError::Missing(CoseField::Kty))?;
+        let has = |kos: &[i32]| self.key_ops.iter().any(|ko| kos.contains(ko));
+        let public = has(&[KEY_OPS_VERIFY]);
+        let private = has(&[KEY_OPS_SIGN, KEY_OPS_DERIVE, KEY_OPS_DERIVE_BITS]);
+        match kty {
+            _ if self.key_ops.is_empty() => {}
+            EC2 | OKP => {
+                if public {
+                    require(&[(&self.x, CoseField::X)])?;
+                    if kty == EC2 && self.y.is_none() && self.y_parity.is_none() {
+                        return Err(CoseError::Missing(CoseField::Y));
                     }
                 }
-                SYMMETRIC => {
-                    if self.key_ops.contains(&KEY_OPS_ENCRYPT)
-                        || self.key_ops.contains(&KEY_OPS_MAC_VERIFY)
-                        || self.key_ops.contains(&KEY_OPS_MAC)
-                        || self.key_ops.contains(&KEY_OPS_DECRYPT)
-                        || self.key_ops.contains(&KEY_OPS_UNWRAP)
-                        || self.key_ops.contains(&KEY_OPS_WRAP)
-                    {
-                        if self.x != None {
-                            return Err(JsValue::from("Invalid X value"));
-                        } else if self.y.is_some() || self.y_parity.is_some() {
-                            return Err(JsValue::from("Invalid Y value"));
-                        } else if self.d != None {
-                            return Err(JsValue::from("Invalid D value"));
-                        }
-                        if self.k == None {
-                            return Err(JsValue::from("Missing K value"));
-                        }
-                    }
+                if private {
+                    require(&[(&self.d, CoseField::D)])?;
                 }
-                RSA => {
-                    if self.key_ops.contains(&KEY_OPS_VERIFY) {
-                        if self.n.is_none() {
-                            return Err(JsValue::from("Missing N parmater"));
-                        } else if self.e.is_none() {
-                            return Err(JsValue::from("Missing E parmater"));
-                        } else if [
-                            &self.rsa_d,
-                            &self.p,
-                            &self.q,
-                            &self.dp,
-                            &self.dq,
-                            &self.qinv,
-                        ]
-                        .iter()
-                        .any(|v| v.is_some())
-                            || self.other.is_some()
-                        {
-                            return Err(JsValue::from("Invalid params for RSA public key"));
-                        }
-                    }
-                    if self.key_ops.contains(&KEY_OPS_SIGN)
-                        || self.key_ops.contains(&KEY_OPS_DERIVE)
-                        || self.key_ops.contains(&KEY_OPS_DERIVE_BITS)
-                    {
-                        if [
-                            &self.n,
-                            &self.e,
-                            &self.rsa_d,
-                            &self.p,
-                            &self.q,
-                            &self.dp,
-                            &self.dq,
-                            &self.qinv,
-                        ]
-                        .iter()
-                        .any(|v| v.is_none())
-                        {
-                            return Err(JsValue::from("Missing RSA params"));
-                        }
-                        if self.other.is_some() {
-                            for primes in self.other.as_ref().unwrap() {
-                                if primes.len() != 3 {
-                                    return Err(JsValue::from("Invalid 'Other' params"));
-                                }
-                            }
-                        }
-                    }
-                }
-                _ => {
-                    return Err(JsValue::from("Invalid KTY"));
+                if public || private {
+                    self.crv.ok_or(CoseError::Missing(CoseField::Crv))?;
                 }
             }
-        }
-        return Ok(());
-    }
-    pub(crate) fn encode_key(&self, e: &mut Encoder) -> Result<(), JsValue> {
-        let kty = self.kty.ok_or(JsValue::from("Missing KTY"))?;
-        self.verify_key_ops()?;
-        e.object(self.used.len());
-        for i in &self.used {
-            e.signed(*i);
-
-            match *i {
-                KTY => {
-                    e.signed(kty);
+            SYMMETRIC => {
+                if has(&[
+                    KEY_OPS_ENCRYPT,
+                    KEY_OPS_MAC_VERIFY,
+                    KEY_OPS_MAC,
+                    KEY_OPS_DECRYPT,
+                    KEY_OPS_UNWRAP,
+                    KEY_OPS_WRAP,
+                ]) {
+                    not_allowed(&[
+                        (&self.x, CoseField::X),
+                        (&self.y, CoseField::Y),
+                        (&self.d, CoseField::D),
+                    ])?;
+                    if self.y_parity.is_some() {
+                        return Err(CoseError::Invalid(CoseField::Y));
+                    }
+                    require(&[(&self.k, CoseField::K)])?;
                 }
-                KEY_OPS => {
-                    e.array(self.key_ops.len());
-                    for x in &self.key_ops {
-                        e.signed(*x);
+            }
+            RSA => {
+                let private_comp = [
+                    (&self.rsa_d, CoseField::RsaD),
+                    (&self.p, CoseField::P),
+                    (&self.q, CoseField::Q),
+                    (&self.dp, CoseField::DP),
+                    (&self.dq, CoseField::DQ),
+                    (&self.qinv, CoseField::QInv),
+                ];
+                if public {
+                    require(&[(&self.n, CoseField::N), (&self.e, CoseField::E)])?;
+                    not_allowed(&private_comp)?;
+                    if self.other.is_some() {
+                        return Err(CoseError::Invalid(CoseField::OtherPrimes));
                     }
                 }
-                CRV_K => {
-                    if self.crv != None {
-                        e.signed(self.crv.ok_or(JsValue::from("Missing Curve"))?)
-                    } else if self.kty.ok_or(JsValue::from("Missing KTY"))? == RSA {
-                        e.bytes(
-                            &self
-                                .n
-                                .as_ref()
-                                .ok_or(JsValue::from("Missing N parameter"))?,
-                        )
-                    } else {
-                        e.bytes(
-                            &self
-                                .k
-                                .as_ref()
-                                .ok_or(JsValue::from("Missing K parameter"))?,
-                        )
-                    }
-                }
-                KID => e.bytes(&self.kid.as_ref().ok_or(JsValue::from("Missing KID"))?),
-                ALG => e.signed(self.alg.ok_or(JsValue::from("Missing Algorithm"))?),
-                BASE_IV => e.bytes(
-                    &self
-                        .base_iv
+                if private {
+                    require(&[(&self.n, CoseField::N), (&self.e, CoseField::E)])?;
+                    require(&private_comp)?;
+                    if self
+                        .other
                         .as_ref()
-                        .ok_or(JsValue::from("Missing Base IV"))?,
-                ),
-                X => {
-                    if self.kty.ok_or(JsValue::from("Missing KTY"))? == RSA {
-                        e.bytes(
-                            &self
-                                .e
-                                .as_ref()
-                                .ok_or(JsValue::from("Missing E parameter"))?,
-                        )
-                    } else {
-                        e.bytes(
-                            &self
-                                .x
-                                .as_ref()
-                                .ok_or(JsValue::from("Missing X parameter"))?,
-                        )
+                        .is_some_and(|o| o.iter().any(|p| p.len() != 3))
+                    {
+                        return Err(CoseError::Invalid(CoseField::OtherPrimes));
                     }
                 }
-                Y => {
-                    if self.kty.ok_or(JsValue::from("Missing KTY"))? == RSA {
-                        e.bytes(
-                            &self
-                                .rsa_d
-                                .as_ref()
-                                .ok_or(JsValue::from("Missing D parameter"))?,
-                        )
-                    } else {
-                        if self.y_parity.is_none() {
-                            e.bytes(
-                                &self
-                                    .y
-                                    .as_ref()
-                                    .ok_or(JsValue::from("Missing Y parameter"))?,
-                            )
-                        } else {
-                            e.bool(self.y_parity.ok_or(JsValue::from("Missing Y parameters"))?)
-                        }
+            }
+            _ => {
+                return Err(CoseError::Invalid(CoseField::Kty));
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn encode_key(&self, e: &mut Encoder) -> CoseResult {
+        let kty = self.kty.ok_or(CoseError::Missing(CoseField::Kty))?;
+        self.verify_key_ops()?;
+        let rsa = kty == RSA;
+        e.object(self.used.len());
+        for &label in &self.used {
+            e.i32(label);
+            match (label, self.crv, self.y_parity) {
+                (KTY, ..) => e.i32(kty),
+                (ALG, ..) => e.i32(self.alg.ok_or(CoseError::Missing(CoseField::Alg))?),
+                (CRV_K, Some(crv), _) => e.i32(crv),
+                (Y, _, Some(parity)) if !rsa => e.bool(parity),
+                (KEY_OPS, ..) => {
+                    e.array(self.key_ops.len());
+                    for ko in &self.key_ops {
+                        e.i32(*ko);
                     }
                 }
-                D => {
-                    if self.kty.ok_or(JsValue::from("Missing KTY"))? == RSA {
-                        e.bytes(
-                            &self
-                                .p
-                                .as_ref()
-                                .ok_or(JsValue::from("Missing P parameter"))?,
-                        )
-                    } else {
-                        e.bytes(
-                            &self
-                                .d
-                                .as_ref()
-                                .ok_or(JsValue::from("Missing D parameter"))?,
-                        )
-                    }
-                }
-                Q => e.bytes(&self.q.as_ref().ok_or(JsValue::from("MissingQ"))?),
-                DP => e.bytes(&self.dp.as_ref().ok_or(JsValue::from("MissingDP"))?),
-                DQ => e.bytes(&self.dq.as_ref().ok_or(JsValue::from("MissingDQ"))?),
-                QINV => {
-                    e.bytes(&self.qinv.as_ref().ok_or(JsValue::from("MissingQINV"))?);
-                }
-                OTHER => {
-                    let other = self.other.as_ref().ok_or(JsValue::from("MissingOther"))?;
+                (OTHER, ..) => {
+                    let other = self
+                        .other
+                        .as_ref()
+                        .ok_or(CoseError::Missing(CoseField::OtherPrimes))?;
                     e.array(other.len());
                     for v in other {
+                        let [r, d, t] = v.as_slice() else {
+                            return Err(CoseError::Invalid(CoseField::OtherPrimes));
+                        };
                         e.object(3);
-                        e.signed(RI);
-                        e.bytes(&v[0]);
-                        e.signed(DI);
-                        e.bytes(&v[1]);
-                        e.signed(TI);
-                        e.bytes(&v[2]);
+                        e.i32(RI);
+                        e.bytes(r);
+                        e.i32(DI);
+                        e.bytes(d);
+                        e.i32(TI);
+                        e.bytes(t);
                     }
                 }
                 _ => {
-                    return Err(("Duplicate Label ".to_owned() + &i.to_string()).into());
+                    let (field, name) = match (label, rsa) {
+                        (KID, _) => (&self.kid, CoseField::Kid),
+                        (BASE_IV, _) => (&self.base_iv, CoseField::BaseIv),
+                        (CRV_K, true) => (&self.n, CoseField::N),
+                        (CRV_K, false) => (&self.k, CoseField::K),
+                        (X, true) => (&self.e, CoseField::E),
+                        (X, false) => (&self.x, CoseField::X),
+                        (Y, true) => (&self.rsa_d, CoseField::RsaD),
+                        (Y, false) => (&self.y, CoseField::Y),
+                        (D, true) => (&self.p, CoseField::P),
+                        (D, false) => (&self.d, CoseField::D),
+                        (Q, _) => (&self.q, CoseField::Q),
+                        (DP, _) => (&self.dp, CoseField::DP),
+                        (DQ, _) => (&self.dq, CoseField::DQ),
+                        (QINV, _) => (&self.qinv, CoseField::QInv),
+                        _ => return Err(CoseError::InvalidLabel(label)),
+                    };
+                    e.bytes(field.as_deref().ok_or(CoseError::Missing(name))?);
                 }
             }
         }
         Ok(())
     }
 
-    pub fn decode(&mut self) -> Result<(), JsValue> {
-        let input = self.bytes.clone();
-        let mut d = Decoder::new(input);
+    /// Decodes the cose-Key.
+    pub fn decode(&mut self) -> CoseResult {
+        let mut d = Decoder::new(self.bytes.clone());
         self.decode_key(&mut d)?;
-        if self.alg != None {
+        if self.alg.is_some() {
             self.verify_kty()?;
         } else {
             self.verify_curve()?;
@@ -637,138 +545,55 @@ impl CoseKey {
         Ok(())
     }
 
-    pub(crate) fn decode_key(&mut self, d: &mut Decoder) -> Result<(), JsValue> {
+    pub(crate) fn decode_key(&mut self, d: &mut Decoder) -> CoseResult {
         let mut label: i32;
-        let mut labels_found = Vec::new();
-        self.used = Vec::new();
+        self.used.clear();
         for _ in 0..d.object()? {
-            label = d.signed()?;
-            if !labels_found.contains(&label) {
-                labels_found.push(label);
-            } else {
-                return Err(("Duplicate Label ".to_owned() + &label.to_string()).into());
+            label = d.i32()?;
+            if self.used.contains(&label) {
+                return Err(CoseError::DuplicateLabel(label));
             }
             match label {
-                KTY => {
-                    self.kty = match d.text() {
-                        Ok(value) => Some(headers::get_kty_id(value)?),
-                        Err(_) => match d.signed() {
-                            Ok(v) => Some(v),
-                            Err(_) => {
-                                return Err(JsValue::from("Invalid COSE Structure"));
-                            }
-                        },
-                    };
-                    self.used.push(label);
-                }
-                ALG => {
-                    self.alg = match d.text() {
-                        Ok(value) => Some(headers::get_alg_id(value)?),
-                        Err(_) => match d.signed() {
-                            Ok(v) => Some(v),
-                            Err(_) => {
-                                return Err(JsValue::from("Invalid COSE Structure"));
-                            }
-                        },
-                    };
-                    self.used.push(label);
-                }
-                KID => {
-                    self.kid = Some(d.bytes()?);
-                    self.used.push(label);
-                }
+                KTY => self.kty = Some(text_int_to_id(d, get_kty_id)?),
+                ALG => self.alg = Some(text_int_to_id(d, get_alg_id)?),
+                KID => self.kid = Some(d.bytes()?),
                 KEY_OPS => {
-                    let mut key_ops = Vec::new();
-                    for _i in 0..d.array()? {
-                        match d.text() {
-                            Ok(value) => {
-                                key_ops.push(headers::get_key_op_id(value)?);
-                            }
-                            Err(_) => match d.signed() {
-                                Ok(v) => {
-                                    key_ops.push(v);
-                                }
-                                Err(_) => {
-                                    return Err(JsValue::from("Invalid COSE Structure"));
-                                }
-                            },
-                        }
+                    self.key_ops = (0..d.array()?)
+                        .map(|_| text_int_to_id(d, get_key_op_id))
+                        .collect::<CoseResultWithRet<_>>()?;
+                }
+                BASE_IV => self.base_iv = Some(d.bytes()?),
+                CRV_K => match d.peek()? {
+                    Type::Bytes => self.k = Some(d.bytes()?),
+                    Type::Text | Type::UInt | Type::NInt => {
+                        self.crv = Some(text_int_to_id(d, get_crv_id)?)
                     }
-                    self.key_ops = key_ops;
-                    self.used.push(label);
-                }
-                BASE_IV => {
-                    self.base_iv = Some(d.bytes()?);
-                    self.used.push(label);
-                }
-                CRV_K => {
-                    match d.bytes() {
-                        Ok(v) => self.k = Some(v),
-                        Err(_) => {
-                            self.crv = match d.text() {
-                                Ok(value) => Some(headers::get_crv_id(value)?),
-                                Err(_) => match d.signed() {
-                                    Ok(v) => Some(v),
-                                    Err(_) => {
-                                        return Err(JsValue::from("Invalid COSE Structure"));
-                                    }
-                                },
-                            };
-                        }
-                    };
-                    self.used.push(label);
-                }
-                X => {
-                    self.x = Some(d.bytes()?);
-                    self.used.push(label);
-                }
-                Y => {
-                    self.y = match d.bytes() {
-                        Ok(value) => {
-                            self.used.push(label);
-                            Some(value)
-                        }
-                        Err(err) => {
-                            if err == CBOR_FALSE || err == CBOR_TRUE {
-                                self.y_parity = Some(d.bool()?);
-                                None
-                            } else {
-                                return Err(JsValue::from("Invalid Y parameter"));
-                            }
-                        }
-                    };
-                }
-                D => {
-                    self.d = Some(d.bytes()?);
-                    self.used.push(label);
-                }
-                Q => {
-                    self.q = Some(d.bytes()?);
-                    self.used.push(label);
-                }
-                DP => {
-                    self.dp = Some(d.bytes()?);
-                    self.used.push(label);
-                }
-                DQ => {
-                    self.dq = Some(d.bytes()?);
-                    self.used.push(label);
-                }
-                QINV => {
-                    self.qinv = Some(d.bytes()?);
-                    self.used.push(label);
-                }
+                    _ => return Err(CoseError::Invalid(CoseField::CrvK)),
+                },
+
+                X => self.x = Some(d.bytes()?),
+                Y => match d.peek()? {
+                    Type::Bytes => self.y = Some(d.bytes()?),
+                    Type::Bool => self.y_parity = Some(d.bool()?),
+                    _ => return Err(CoseError::Invalid(CoseField::Y)),
+                },
+                D => self.d = Some(d.bytes()?),
+                Q => self.q = Some(d.bytes()?),
+                DP => self.dp = Some(d.bytes()?),
+                DQ => self.dq = Some(d.bytes()?),
+                QINV => self.qinv = Some(d.bytes()?),
                 OTHER => {
                     let mut other = Vec::new();
                     for _ in 0..d.array()? {
                         if d.object()? != 3 {
-                            return Err(JsValue::from("Invalid 'Other' structure"));
+                            return Err(CoseError::Invalid(CoseField::OtherPrimes));
                         }
                         let mut ri = Vec::new();
                         let mut di = Vec::new();
                         let mut ti = Vec::new();
+
                         for _ in 0..3 {
-                            let other_label = d.signed()?;
+                            let other_label = d.i32()?;
                             if other_label == RI {
                                 ri = d.bytes()?;
                             } else if other_label == DI {
@@ -776,451 +601,165 @@ impl CoseKey {
                             } else if other_label == TI {
                                 ti = d.bytes()?;
                             } else {
-                                return Err(JsValue::from("Invalid 'Other' prime label"));
+                                return Err(CoseError::Invalid(CoseField::OtherPrimes));
                             }
                         }
                         other.push([ri, di, ti].to_vec());
                     }
                     self.other = Some(other);
-                    self.used.push(label);
                 }
                 _ => {
-                    return Err(JsValue::from(
-                        "Invalid Label ".to_owned() + &label.to_string(),
-                    ));
+                    return Err(CoseError::InvalidLabel(label));
                 }
             }
+            self.used.push(label);
         }
-        if self.kty.ok_or(JsValue::from("Missing KTY"))? == RSA {
+        if self.kty.ok_or(CoseError::Missing(CoseField::Kty))? == RSA {
             if self.k.is_some() {
-                self.n = std::mem::take(&mut self.k);
+                self.n = self.k.take();
             }
             if self.x.is_some() {
-                self.e = std::mem::take(&mut self.x);
+                self.e = self.x.take();
             }
             if self.y.is_some() {
-                self.rsa_d = std::mem::take(&mut self.y);
+                self.rsa_d = self.y.take();
             }
             if self.d.is_some() {
-                self.p = std::mem::take(&mut self.d);
+                self.p = self.d.take();
             }
         }
         self.verify_key_ops()?;
         Ok(())
     }
 
-    pub(crate) fn get_s_key(&self) -> Result<Vec<u8>, JsValue> {
-        let kty = self.kty.ok_or(JsValue::from("MissingKTY"))?;
+    pub(crate) fn get_s_key(&self) -> CoseResultWithRet<Vec<u8>> {
+        let kty = self.kty.ok_or(CoseError::Missing(CoseField::Kty))?;
         match kty {
-            EC2 | OKP => {
-                let d = self
-                    .d
-                    .as_ref()
-                    .ok_or(JsValue::from("MissingD())?.to_vec"))?
-                    .clone();
-                if d.is_empty() {
-                    return Err(JsValue::from("MissingD"));
-                }
-                Ok(d)
-            }
-            RSA => {
-                use pkcs1::der::Encode;
-                use pkcs1::{OtherPrimeInfo, RsaPrivateKey, UintRef};
-
-                let mut other_primes = vec![];
-
-                if self.other.is_some() {
-                    for prime in self.other.as_ref().unwrap() {
-                        other_primes.push(OtherPrimeInfo {
-                            prime: UintRef::new(&prime[0])
-                                .map_err(|_| JsValue::from("Invalid r_i"))?,
-                            exponent: UintRef::new(&prime[1])
-                                .map_err(|_| JsValue::from("Invalid d_i"))?,
-                            coefficient: UintRef::new(&prime[2])
-                                .map_err(|_| JsValue::from("Invalid t_i"))?,
-                        });
-                    }
-                };
-
-                let key = RsaPrivateKey {
-                    modulus: UintRef::new(self.n.as_ref().ok_or(JsValue::from("Missing N"))?)
-                        .map_err(|_| JsValue::from("Invalid N"))?,
-                    public_exponent: UintRef::new(
-                        self.e.as_ref().ok_or(JsValue::from("Missing E"))?,
-                    )
-                    .map_err(|_| JsValue::from("Invalid E"))?,
-                    private_exponent: UintRef::new(
-                        self.rsa_d.as_ref().ok_or(JsValue::from("Missing D"))?,
-                    )
-                    .map_err(|_| JsValue::from("Invalid D"))?,
-                    prime1: UintRef::new(self.p.as_ref().ok_or(JsValue::from("Missing P"))?)
-                        .map_err(|_| JsValue::from("Invalid P"))?,
-                    prime2: UintRef::new(self.q.as_ref().ok_or(JsValue::from("Missing Q"))?)
-                        .map_err(|_| JsValue::from("Invalid Q"))?,
-                    exponent1: UintRef::new(self.dp.as_ref().ok_or(JsValue::from("Missing DP"))?)
-                        .map_err(|_| JsValue::from("Invalid DP"))?,
-                    exponent2: UintRef::new(self.dq.as_ref().ok_or(JsValue::from("Missing DQ"))?)
-                        .map_err(|_| JsValue::from("Invalid DQ"))?,
-                    coefficient: UintRef::new(
-                        self.qinv.as_ref().ok_or(JsValue::from("Missing QI"))?,
-                    )
-                    .map_err(|_| JsValue::from("Invalid QI"))?,
-                    other_prime_infos: if other_primes.len() > 0 {
-                        Some(other_primes)
-                    } else {
-                        None
-                    },
-                };
-
-                match key.to_der() {
-                    Ok(v) => Ok(v),
-                    Err(_) => {
-                        return Err(JsValue::from("RSA Private Key error"));
-                    }
-                }
-            }
-            SYMMETRIC => {
-                let k = self
-                    .k
-                    .as_ref()
-                    .ok_or(JsValue::from("MissingK())?.to_vec"))?
-                    .clone();
-                if k.is_empty() {
-                    return Err(JsValue::from("MissingK"));
-                }
-                Ok(k)
-            }
-            _ => Err(JsValue::from("InvalidKTY")),
+            EC2 | OKP => self
+                .d
+                .clone()
+                .filter(|d| !d.is_empty())
+                .ok_or(CoseError::Missing(CoseField::D)),
+            SYMMETRIC => self
+                .k
+                .clone()
+                .filter(|k| !k.is_empty())
+                .ok_or(CoseError::Missing(CoseField::K)),
+            RSA => rsa_private_der(
+                [
+                    required_bytes(&self.n, CoseField::N)?,
+                    required_bytes(&self.e, CoseField::E)?,
+                    required_bytes(&self.rsa_d, CoseField::RsaD)?,
+                    required_bytes(&self.p, CoseField::P)?,
+                    required_bytes(&self.q, CoseField::Q)?,
+                    required_bytes(&self.dp, CoseField::DP)?,
+                    required_bytes(&self.dq, CoseField::DQ)?,
+                    required_bytes(&self.qinv, CoseField::QInv)?,
+                ],
+                self.other.as_deref(),
+            ),
+            _ => Err(CoseError::Invalid(CoseField::Kty)),
         }
     }
-    pub(crate) fn get_pub_key(&self) -> Result<Vec<u8>, JsValue> {
-        let kty = self.kty.ok_or(JsValue::from("MissingKTY"))?;
+    pub(crate) fn get_pub_key(&self) -> CoseResultWithRet<Vec<u8>> {
+        let kty = self.kty.ok_or(CoseError::Missing(CoseField::Kty))?;
         match kty {
             EC2 | OKP => {
-                let mut x = self
+                let x = self
                     .x
-                    .as_ref()
-                    .ok_or(JsValue::from("MissingX())?.to_vec"))?
-                    .clone();
-                if x.is_empty() {
-                    return Err(JsValue::from("MissingX"));
+                    .clone()
+                    .filter(|x| !x.is_empty())
+                    .ok_or(CoseError::Missing(CoseField::X))?;
+
+                if kty == OKP {
+                    return Ok(x);
                 }
-                let mut pub_key;
-                if kty == EC2 {
-                    if self.y != None && !self.y.as_ref().unwrap().is_empty() {
-                        let mut y = self.y.as_ref().unwrap().to_vec();
-                        pub_key = vec![4];
-                        pub_key.append(&mut x);
-                        pub_key.append(&mut y);
-                    } else {
-                        if self.y_parity.is_some() {
-                            if self.y_parity.unwrap() {
-                                pub_key = vec![3];
-                            } else {
-                                pub_key = vec![2];
-                            }
-                            pub_key.append(&mut x);
+
+                let prefix_bytes = match (&self.y, self.y_parity) {
+                    (Some(y), _) if !y.is_empty() => return Ok([&[4], &x[..], &y[..]].concat()),
+                    (_, Some(parity)) => {
+                        if parity {
+                            3
                         } else {
-                            return Err(JsValue::from("MissingY"));
+                            2
                         }
                     }
-                } else {
-                    pub_key = x;
-                }
-                Ok(pub_key)
-            }
-            RSA => {
-                use pkcs1::der::Encode;
-                use pkcs1::{RsaPublicKey, UintRef};
-
-                let key = RsaPublicKey {
-                    modulus: UintRef::new(self.n.as_ref().ok_or(JsValue::from("Missing N"))?)
-                        .map_err(|_| JsValue::from("Invalid N"))?,
-                    public_exponent: UintRef::new(
-                        self.e.as_ref().ok_or(JsValue::from("Missing E"))?,
-                    )
-                    .map_err(|_| JsValue::from("Invalid E"))?,
+                    _ => return Err(CoseError::Missing(CoseField::Y)),
                 };
-
-                match key.to_der() {
-                    Ok(v) => Ok(v),
-                    Err(_) => {
-                        return Err(JsValue::from("RSA Public Key error"));
-                    }
-                }
+                Ok([&[prefix_bytes], &x[..]].concat())
             }
-            _ => Err(JsValue::from("InvalidKTY")),
+            RSA => rsa_public_der(
+                required_bytes(&self.n, CoseField::N)?,
+                required_bytes(&self.e, CoseField::E)?,
+            ),
+            _ => Err(CoseError::Invalid(CoseField::Kty)),
         }
     }
 }
 
+/// cose-keySet structure.
 #[wasm_bindgen]
 pub struct CoseKeySet {
-    pub(crate) cose_keys: Vec<CoseKey>,
-    pub(crate) bytes: Vec<u8>,
+    /// List of the cose-keys.
+    #[wasm_bindgen(skip)]
+    pub keys: Vec<CoseKey>,
+    /// COSE encoded key set.
+    #[wasm_bindgen(getter_with_clone)]
+    pub bytes: Vec<u8>,
 }
 
-#[wasm_bindgen]
 impl CoseKeySet {
-    #[wasm_bindgen(constructor)]
+    /// Creates a new empty structure.
     pub fn new() -> CoseKeySet {
         CoseKeySet {
-            cose_keys: Vec::new(),
+            keys: Vec::new(),
             bytes: Vec::new(),
         }
     }
-    #[wasm_bindgen(getter)]
-    pub fn bytes(&self) -> Vec<u8> {
-        self.bytes.clone()
+
+    /// Adds a cose-key to the cose-keySet.
+    pub fn add_key(&mut self, key: CoseKey) {
+        self.keys.push(key);
     }
 
-    #[wasm_bindgen(setter)]
-    pub fn set_bytes(&mut self, bytes: Vec<u8>) {
-        self.bytes = bytes;
-    }
-
-    #[wasm_bindgen(getter)]
-    pub fn keys(&self) -> Vec<CoseKey> {
-        self.cose_keys.clone()
-    }
-
-    pub fn add_key(&mut self, key: &CoseKey) {
-        self.cose_keys.push(key.clone());
-    }
-
-    pub fn encode(&mut self) -> Result<(), JsValue> {
+    /// Encodes the cose-keySet.
+    pub fn encode(&mut self) -> CoseResult {
+        if self.keys.is_empty() {
+            return Err(CoseError::MissingKey);
+        }
         let mut e = Encoder::new();
-        let len = self.cose_keys.len();
-        if len > 0 {
-            e.array(len);
-            for i in 0..len {
-                self.cose_keys[i].encode_key(&mut e)?;
-            }
-            self.bytes = e.encoded();
-            Ok(())
-        } else {
-            return Err(JsValue::from("Empty Key Set"));
+        e.array(self.keys.len());
+        for key in &self.keys {
+            key.encode_key(&mut e)?;
         }
+        self.bytes = e.into_bytes();
+        Ok(())
     }
 
-    pub fn decode(&mut self) -> Result<(), JsValue> {
-        let input = self.bytes.clone();
-        let mut d = Decoder::new(input);
+    /// Decodes an encoded cose-keySet.
+    ///
+    /// The COSE encoded bytes of the cose-keySet must be set with the structure attribute bytes beforehand.
+    pub fn decode(&mut self) -> CoseResult {
+        let mut d = Decoder::new(self.bytes.clone());
         let len = d.array()?;
-        if len > 0 {
-            for _ in 0..len {
-                let mut cose_key = CoseKey::new();
-                match cose_key.decode_key(&mut d) {
-                    Ok(_v) => self.cose_keys.push(cose_key),
-                    Err(_e) => (),
-                }
-            }
-            Ok(())
-        } else {
-            return Err(JsValue::from("Empty Key Set"));
+        if len == 0 {
+            return Err(CoseError::MissingKey);
         }
+        self.keys = (0..len)
+            .map(|_| {
+                let mut key = CoseKey::new();
+                key.decode_key(&mut d)?;
+                Ok(key)
+            })
+            .collect::<CoseResultWithRet<_>>()?;
+        Ok(())
     }
 
-    pub fn get_key(&self, kid: Vec<u8>) -> Result<CoseKey, JsValue> {
-        for i in 0..self.cose_keys.len() {
-            if self.cose_keys[i]
-                .kid
-                .as_ref()
-                .ok_or(JsValue::from("Missing KID"))?
-                == &kid
-            {
-                return Ok(self.cose_keys[i].clone());
-            }
-        }
-        return Err(JsValue::from("Key not found"));
-    }
-}
-
-#[cfg(test)]
-mod test_vecs {
-    use crate::keys::*;
-    use wasm_bindgen_test::*;
-
-    #[wasm_bindgen_test]
-    fn verify_curve() {
-        let mut key = CoseKey::new();
-        assert!(key.verify_curve().is_err());
-
-        key.set_kty(Some(SYMMETRIC));
-        key.verify_curve().unwrap();
-
-        key.set_kty(Some(EC2));
-        assert!(key.verify_curve().is_err());
-
-        key.set_crv(Some(ED25519));
-        assert!(key.verify_curve().is_err());
-
-        key.set_crv(Some(P_256));
-        key.verify_curve().unwrap();
-
-        key.set_kty(Some(OKP));
-        assert!(key.verify_curve().is_err());
-
-        key.set_crv(Some(P_256));
-        assert!(key.verify_curve().is_err());
-
-        key.set_crv(Some(ED25519));
-        key.verify_curve().unwrap();
-    }
-
-    #[wasm_bindgen_test]
-    fn verify_kty() {
-        let mut key = CoseKey::new();
-        key.set_kty(None);
-        assert!(key.verify_kty().is_err());
-
-        key.set_kty(Some(0));
-        assert!(key.verify_kty().is_err());
-
-        key.set_kty(Some(RSA));
-        key.verify_kty().unwrap();
-    }
-
-    #[wasm_bindgen_test]
-    fn verify_key_ops() {
-        let mut key = CoseKey::new();
-        key.set_kty(Some(SYMMETRIC));
-        key.set_key_ops(vec![KEY_OPS_ENCRYPT]);
-        assert!(key.verify_key_ops().is_err());
-
-        key.set_x(Some(vec![]));
-        assert!(key.verify_key_ops().is_err());
-
-        key.set_x(None);
-        key.set_y(Some(vec![]));
-        assert!(key.verify_key_ops().is_err());
-
-        key.set_y(None);
-        key.set_d(Some(vec![]));
-        assert!(key.verify_key_ops().is_err());
-
-        key.set_d(None);
-        key.set_k(Some(vec![]));
-        key.verify_key_ops().unwrap();
-    }
-
-    #[wasm_bindgen_test]
-    fn key_ops_symm() {
-        let mut key = CoseKey::new();
-        key.set_kty(Some(SYMMETRIC));
-        key.set_key_ops(vec![KEY_OPS_ENCRYPT]);
-        assert!(key.verify_key_ops().is_err());
-        key.set_x(Some(vec![]));
-        assert!(key.verify_key_ops().is_err());
-        key.set_y(Some(vec![]));
-        assert!(key.verify_key_ops().is_err());
-        key.set_k(Some(vec![]));
-        assert!(key.verify_key_ops().is_err());
-        key.set_x(None);
-        assert!(key.verify_key_ops().is_err());
-        key.set_y(None);
-        key.verify_key_ops().unwrap();
-    }
-
-    #[wasm_bindgen_test]
-    fn key_ops_ec2_okp() {
-        let mut key = CoseKey::new();
-        key.set_kty(Some(EC2));
-        key.set_key_ops(vec![KEY_OPS_VERIFY]);
-        assert!(key.verify_key_ops().is_err());
-        key.set_x(Some(vec![]));
-        assert!(key.verify_key_ops().is_err());
-        key.set_crv(Some(P_256));
-        assert!(key.verify_key_ops().is_err());
-        key.set_kty(Some(OKP));
-        key.verify_key_ops().unwrap();
-        key.set_kty(Some(EC2));
-        key.set_y(Some(vec![]));
-        key.verify_key_ops().unwrap();
-        key.set_y_parity(Some(false));
-        key.verify_key_ops().unwrap();
-
-        key = CoseKey::new();
-        key.set_kty(Some(EC2));
-        key.set_key_ops(vec![KEY_OPS_SIGN]);
-        assert!(key.verify_key_ops().is_err());
-        key.set_d(Some(vec![]));
-        assert!(key.verify_key_ops().is_err());
-        key.set_crv(Some(P_256));
-        key.verify_key_ops().unwrap();
-        key.set_x(Some(vec![]));
-        key.set_y(Some(vec![]));
-        key.verify_key_ops().unwrap();
-    }
-
-    #[wasm_bindgen_test]
-    fn verify_key_ops_rsa() {
-        let mut key = CoseKey::new();
-        key.set_kty(Some(RSA));
-        key.set_key_ops(vec![KEY_OPS_VERIFY]);
-        key.set_n(Some(vec![]));
-        key.set_e(Some(vec![]));
-        key.verify_key_ops().unwrap();
-        key.set_rsa_d(Some(vec![]));
-        assert!(key.verify_key_ops().is_err());
-        key.set_rsa_d(None);
-        key.verify_key_ops().unwrap();
-        key.add_other_prime(vec![], vec![], vec![]);
-        assert!(key.verify_key_ops().is_err());
-
-        key = CoseKey::new();
-        key.set_kty(Some(RSA));
-        key.set_key_ops(vec![KEY_OPS_SIGN]);
-        assert!(key.verify_key_ops().is_err());
-        key.set_n(Some(vec![]));
-        key.set_e(Some(vec![]));
-        key.set_rsa_d(Some(vec![]));
-        key.set_p(Some(vec![]));
-        key.set_q(Some(vec![]));
-        key.set_dp(Some(vec![]));
-        key.set_qinv(Some(vec![]));
-        assert!(key.verify_key_ops().is_err());
-        key.set_dq(Some(vec![]));
-        key.verify_key_ops().unwrap();
-        key.add_other_prime(vec![], vec![], vec![]);
-        key.verify_key_ops().unwrap();
-    }
-
-    #[wasm_bindgen_test]
-    fn duplicate_label() {
-        let mut key = CoseKey::new();
-
-        let bytes = hex::decode("a601032041002041062541002141002881a32941002a41012b4102").unwrap();
-        key.set_bytes(bytes.clone());
-        assert_eq!(key.decode(), Err("Duplicate Label -1".into()));
-    }
-
-    #[wasm_bindgen_test]
-    fn invalid_label() {
-        let mut key = CoseKey::new();
-
-        let bytes =
-            hex::decode("a6010320410039138741062541002141002881a32941002a41012b4102").unwrap();
-        key.set_bytes(bytes.clone());
-        assert_eq!(key.decode(), Err("Invalid Label -5000".into()));
-    }
-
-    #[wasm_bindgen_test]
-    fn encode_decode_key_keyset() {
-        let key_set = hex::decode(include_str!("../test_params/pub_key_set").trim()).unwrap();
-        let mut cose_ks = CoseKeySet::new();
-        cose_ks.set_bytes(key_set.clone());
-        cose_ks.decode().unwrap();
-
-        let mut cose_ks_ver = CoseKeySet::new();
-        for mut key in cose_ks.keys() {
-            let mut key_ver = CoseKey::new();
-            key.encode().unwrap();
-            key_ver.set_bytes(key.bytes);
-            key_ver.decode().unwrap();
-            cose_ks_ver.add_key(&key_ver);
-        }
-        cose_ks_ver.encode().unwrap();
-        assert_eq!(cose_ks_ver.bytes, key_set);
+    /// Function that returns a cose-key from the cose-keySet with a given Key ID.
+    pub fn get_key(&self, kid: &[u8]) -> Option<CoseKey> {
+        self.keys
+            .iter()
+            .find(|key| key.kid.as_deref() == Some(kid))
+            .cloned()
     }
 }
