@@ -1,4 +1,4 @@
-# CoseAgent
+ CoseAgent
 
 A signer, a recipient or a counter signer.
 
@@ -28,7 +28,7 @@ A signer, a recipient or a counter signer.
 | `key(key)` | Sets the key used to sign, verify, encrypt or decrypt. |
 | `sign_counter(counter, external_aad)` | Signs `counter` over this agent and attaches it. |
 | `verify_counter(index, key, external_aad)` | Verifies counter signature `index` with `key`. |
-| `counter_to_sign(counter, external_aad` | Bytes to sign externally for `counter`. |
+| `counter_to_sign(counter, external_aad)` | Bytes to sign externally for `counter`. |
 | `add_signature(signature)` | Adds an externally made signature. | 
 | `add_counter_sig(counter)` | Attaches an externally signed counter signer. | 
 | `counter_to_verify(index, external_aad)` | Bytes to verify externally for counter `index`. | 

@@ -7,7 +7,7 @@ by the cryptographic operations, while unprotected ones are not and can be chang
 Parameters that affect security, such as `alg`, belong in the protected bucket; a verifier can
 then check this with `protected`.
 
-Values are read with getters (`header.alg`) and written with setters (`set_alg(...)`). The setters
+Values are read as properties (`header.alg`) and written with setters (`set_alg(...)`). The setters
 also record the bucket, which is why the fields are not public.
 
 ## Supported parameters
@@ -38,7 +38,7 @@ Setters for parameters that are sent in the message take a `Bucket`:
 
 
 Calling a setter again replaces the previous value and placement. Key derivation context parameters
-also take a [`Party`] (U or V), and `set_party_identity` takes `Bucket` where `null` uses
+also take a `Party` (U or V), and `set_party_identity` takes `Bucket` where `null` uses
 it in the key derivation without including it in the message.
 
 
@@ -60,7 +60,7 @@ it in the key derivation without including it in the message.
 | `party_u_other` | `set_party_other(other, bucket, Party.U)`  | PartyU other information of the key derivation context. |
 | `party_v_identity` | `set_party_identity(id, bucket, Party.V)`  | PartyV identity for key derivation. |
 | `party_v_nonce` | `set_party_nonce(nonce, bucket, Party.V)`  | PartyV nonce of the key derivation. |
-| `party_v_other` | `set_party_other(other, bucket, Party.V)`  | PartyV other information of thef key derivation context. |
+| `party_v_other` | `set_party_other(other, bucket, Party.V)`  | PartyV other information of the key derivation context. |
 | `pub_other` | `set_pub_other(pub_other)`  | SuppPubInfo other of the key derivation context. |
 | `priv_info` | `set_priv_info(priv_info)`  | SuppPrivInfo of the key derivation context. |
 | `static_kid` |  | Key identifier of the sender static key. |

@@ -618,8 +618,8 @@ console.log(verifyExternal(getKey(text("eddsa"), false).x, tbv, sig));
 
 ### Detached payload
 
-The payload is sent separately from the message (for example, a large file stored elsewhere), the
-message carries then carries `null` in its place, with the signature still covering it.
+The payload is sent separately from the message (for example, a large file stored elsewhere); the
+message carries `null` in its place, with the signature still covering it.
 `encode_detached` returns the payload, and the receiver must pass it to `init_decoder`.
 
 ```js

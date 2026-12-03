@@ -491,8 +491,7 @@ impl CoseMessage {
     }
 
     /// The encoded message without its leading CBOR tag, for protocols where the message type is
-    /// known from context. `null` before `encode` or
-    /// `encode_detached`.
+    /// known from context. `undefined` before `encode` or `encode_detached`.
     #[must_use]
     pub fn untagged_bytes(&self) -> Option<Vec<u8>> {
         let tag_len = match self.bytes.first()? {

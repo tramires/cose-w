@@ -1,9 +1,9 @@
 [package]
 name = "cose-w"
-version = "0.1.13"
+version = "0.2.0"
 authors = ["Tiago Ramires"]
 license = "MIT"
-description = "COSE WebAssembly"
+description = "CBOR Object Signing and Encryption (COSE, RFC 9052/9053) for Node.js, in WebAssembly"
 repository = "https://github.com/tramires/cose-w"
 readme = "README.md"
 keywords = ["cose", "mac", "encryption", "signature", "cbor", "wasm"]
@@ -11,7 +11,7 @@ categories = ["cryptography", "encoding"]
 edition = "2021"
 
 [profile.release]
-opt-level = 'z'
+codegen-units = 1
 lto = true
 
 [lib]

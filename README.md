@@ -34,8 +34,8 @@ const {CoseMessage, CoseHeader, CoseKey, Alg, Kty, Crv, Bucket} = require("cose-
 const key = new CoseKey();
 key.set_kty(Kty.OKP);
 key.set_crv(Crv.ED25519);
-key.set_x(Buffer.from("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"));
-key.set_d(Buffer.from("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"));
+key.set_x(Buffer.from("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a", "hex"));
+key.set_d(Buffer.from("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60", "hex"));
 
 const header = new CoseHeader();
 header.set_alg(Alg.EDDSA, Bucket.Protected);

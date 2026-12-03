@@ -103,7 +103,6 @@ pub enum CoseField {
     X5TSender,
     X5TSenderAlg,
     X5USender,
-    Signer,
 }
 
 impl fmt::Display for CoseError {
