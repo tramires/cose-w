@@ -71,7 +71,7 @@ impl CoseAgent {
         self.header = header;
     }
 
-    /// Adds a [cose-key](crate::keys::CoseKey).
+    /// Adds a cose-key
     pub fn key(&mut self, key: &keys::CoseKey) -> CoseResult {
         let alg = self.header.get_alg()?;
         key.verify_kty()?;
@@ -121,7 +121,7 @@ impl CoseAgent {
 
     /// Sign and Add a counter signature to the signer/recipient.
     ///
-    /// - `external_aad`: see [External AAD](crate::message#external-aad).
+    /// - `external_aad`: Optional External AAD.
     pub fn sign_counter(
         &mut self,
         mut counter: CoseAgent,
@@ -136,7 +136,7 @@ impl CoseAgent {
     /// Verifies a counter signature on the respective signer/recipient.
     ///
     /// - `i`: Index of the counter signature to verify
-    /// - `external_aad`: see [External AAD](crate::message#external-aad).
+    /// - `external_aad`: Optional External AAD.
     pub fn verify_counter(
         &mut self,
         i: usize,
@@ -175,7 +175,7 @@ impl CoseAgent {
 
     /// Returns the content to sign by the counter signature externally.
     ///
-    /// - `external_aad`: see [External AAD](crate::message#external-aad).
+    /// - `external_aad`: Optional External AAD.
     pub fn counter_to_sign(
         &self,
         counter: &mut CoseAgent,
@@ -192,7 +192,7 @@ impl CoseAgent {
 
     /// Returns the bytes covered by counter signature `i`, to verify externally.
     ///
-    /// - `external_aad`: see [External AAD](crate::message#external-aad).
+    /// - `external_aad`: Optional External AAD.
     pub fn counter_to_verify(
         &self,
         i: usize,

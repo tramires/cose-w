@@ -7,7 +7,7 @@ by the cryptographic operations, while unprotected ones are not and can be chang
 Parameters that affect security, such as `alg`, belong in the protected bucket; a verifier can
 then check this with `protected`.
 
-Values are read with getters (`alg()`) and written with setters (`set_alg(...)`). The setters
+Values are read with getters (`header.alg`) and written with setters (`set_alg(...)`). The setters
 also record the bucket, which is why the fields are not public.
 
 ## Supported parameters
@@ -27,18 +27,18 @@ message, because both parties must already know them prior to the exchange: `Sup
 and `SuppPrivInfo`. They are bound into the derived key, so the recipient must set the same
 values before decoding.
 
-# Setter parameters
+## Setter parameters
 
-Setters for parameters that are sent in the message take a [`Bucket`]:
+Setters for parameters that are sent in the message take a `Bucket`:
 
-- [`Bucket.Protected`]: protected by the cryptographic operations.
-- [`Bucket.Unprotected`]: not protected by the cryptographic operations.
-- [`Bucket.Critical`]: protected and listed in `crit`, so a recipient that doesn't understand the
+- `Bucket.Protected`: protected by the cryptographic operations.
+- `Bucket.Unprotected`: not protected by the cryptographic operations.
+- `Bucket.Critical`: protected and listed in `crit`, so a recipient that doesn't understand the
   parameter must reject the message.
 
 
 Calling a setter again replaces the previous value and placement. Key derivation context parameters
-also take a [`Party`] (U or V), and `set_party_identity` takes `Bucket` where `None` uses
+also take a [`Party`] (U or V), and `set_party_identity` takes `Bucket` where `null` uses
 it in the key derivation without including it in the message.
 
 
@@ -57,7 +57,7 @@ it in the key derivation without including it in the message.
 | `salt` | `set_salt(salt, bucket)`  | Salt for the key derivation. |
 | `party_u_identity` | `set_party_identity(id, bucket, Party.U)`  | PartyU identity for key derivation. |
 | `party_u_nonce` | `set_party_nonce(nonce, bucket, Party.U)`  | PartyU nonce of the key derivation. |
-| `party_u_other` | `set_party_other(other, bucket, Party.U)`  | PartyU other information of thef key derivation context. |
+| `party_u_other` | `set_party_other(other, bucket, Party.U)`  | PartyU other information of the key derivation context. |
 | `party_v_identity` | `set_party_identity(id, bucket, Party.V)`  | PartyV identity for key derivation. |
 | `party_v_nonce` | `set_party_nonce(nonce, bucket, Party.V)`  | PartyV nonce of the key derivation. |
 | `party_v_other` | `set_party_other(other, bucket, Party.V)`  | PartyV other information of thef key derivation context. |
@@ -84,8 +84,8 @@ it in the key derivation without including it in the message.
 | `set_static_key_id(kid, cosekey, bucket)` | Sets static ECDH COSE key Id. |
 | `set_ecdh_key(cosekey)` | Sets ECDH COSE key without placing it in the message; when decoding a message that only carries its Key Id (static `kid`). |
 | `ecdh_key()` | Copy of ECDH key. |
-| `set_x5_private(key)` | Sets sender X509 privte key in DER format. |
+| `set_x5_private(key)` | Sets sender X509 private key in DER format. |
 | `counters_len()` | Get the number of counter signatures. |
 | `counter_header(c)` | Copy of counter signature `c` header. |
 | `counter_signature(c)` | Signature bytes of counter signature `c`, for external verification. | 
-| `counter_indices(kid)` | Indices of the countr signatures with `kid` (multiple can match as `kid` is not unique). |
+| `counter_indices(kid)` | Indices of the counter signatures with `kid` (multiple can match as `kid` is not unique). |

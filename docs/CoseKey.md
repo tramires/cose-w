@@ -10,7 +10,7 @@
 | `alg` | `set_alg(alg)` | Algorithm the key is restricted to. |
 | `crv` | `set_crv(crv)` | EC2/OKP curve. |
 | `key_ops` | `set_key_ops(key_ops)` | Permitted key operations. |
-| `base_iv` | `set_base_iv(b_iv)` | Base intitalization vector. |
+| `base_iv` | `set_base_iv(b_iv)` | Base initialization vector. |
 | `x` | `set_x(x)` | EC2/OKP x-coordinate. |
 | `y` | `set_y(y)` | EC2 y-coordinate; replaces `y_parity`. |
 | `y_parity` | `set_y_parity(y_parity)` | Sign bit of the y-coordinate for compressed EC2 points.  Replaces `y`. |

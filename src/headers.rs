@@ -214,7 +214,7 @@ impl CoseHeader {
         self.ecdh_key.clone()
     }
 
-    /// Get number of counter signatues
+    /// Get number of counter signatures
     pub fn counters_len(&self) -> usize {
         self.counters.len()
     }
@@ -271,7 +271,7 @@ impl CoseHeader {
 
     /// Sets the Party identity
     ///
-    /// - `bucket`: where to place it in the message, or `None` to use it only in the key derivation
+    /// - `bucket`: where to place it in the message, or `null` to use it only in the key derivation
     /// without sending it.
     pub fn set_party_identity(&mut self, identity: Vec<u8>, bucket: Option<Bucket>, party: Party) {
         let label = match party {

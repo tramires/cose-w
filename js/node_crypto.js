@@ -2,8 +2,6 @@ import {
   createPrivateKey,
   createPublicKey,
   publicEncrypt,
-  createHash,
-  createECDH,
   privateDecrypt,
   sign,
   verify,

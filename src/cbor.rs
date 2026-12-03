@@ -171,10 +171,6 @@ impl Decoder {
         self.take(N)?.try_into().map_err(|_| Error::Eof)
     }
 
-    pub fn skip(&mut self) {
-        self.index += 1;
-    }
-
     pub fn peek(&self) -> Result<Type, Error> {
         self.encoded
             .get(self.index)

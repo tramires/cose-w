@@ -365,7 +365,7 @@ once with a random key, and each recipient entry wraps that key for its receiver
 ECDH-SS + A128KW and the second with RSA OAEP.
 
 The first recipient sends only the sender's static key ID, not the key itself, so the receiver must
-supply the sender's static public key before decoding: it reads the recipient's header with the
+supply the sender's static public key before decoding: it reads the recipient's header with 
 `agent_header(i)`, sets the key with `set_ecdh_key`, and writes the header back with
 `agent_set_header(i, header)`.
 
@@ -476,10 +476,10 @@ recipient. It is added after `secure_content` with `sign_counter`.
 
 Counter signatures are found and verified like the signers of a cose-sign message. On the header
 (`header()`), `counters_len()` and `counter_header(c)` walk through them and read any of their
-parameters to identify them, `counter_indices(kid)` finds them by `kid`, and `verify_counter(c,
-key, external_aad)` on the message verifies one. For counter signatures on a signer or recipient, the same steps go
-through the `agent_header(i)` and the `agent_` methods, as counter signatures are part of the
-unprotected header of the layer they sign.
+parameters to identify them, `counter_indices(kid)` finds them by `kid`, and 
+`verify_counter(c, key, external_aad)` on the message verifies one. For counter signatures on a
+signer or recipient, the same steps go through `agent_header(i)` and the `agent_` methods, as
+counter signatures are part of the unprotected header of the layer they sign.
 
 ### Encode
 
@@ -538,9 +538,9 @@ ver.verify_counter(i, key, null);
 ## Counter signature on a signer, signed externally
 
 A counter signature on one of the signers, that in this example is produced externally (an HSM, a
-remote signing service, timestamping service). `agent_counter_to_sign` returns the bytes to sign: the external signature
-is added to the counter signer with `add_signature`, which is then attached with
-`agent_add_counter_sig`. To verify externally, `agent_counter_to_verify` returns the bytes to
+remote signing service, timestamping service). `agent_counter_to_sign` returns the bytes to sign:
+the external signature is added to the counter signer with `add_signature`, which is then attached
+with `agent_add_counter_sig`. To verify externally, `agent_counter_to_verify` returns the bytes to
 verify, and `counter_signature` on the signer's header returns the signature.
 
 ### Encode
@@ -618,9 +618,9 @@ console.log(verifyExternal(getKey(text("eddsa"), false).x, tbv, sig));
 
 ### Detached payload
 
-The payload is sent separately from the message (for example, a large file stored elsewhere, the
-message carries `null` in its place), but the signature still covers it. `encode_detached` returns
-the payload, and the receiver must pass it to `init_decoder`.
+The payload is sent separately from the message (for example, a large file stored elsewhere), the
+message carries then carries `null` in its place, with the signature still covering it.
+`encode_detached` returns the payload, and the receiver must pass it to `init_decoder`.
 
 ```js
 const msg = CoseMessage.new_sign();

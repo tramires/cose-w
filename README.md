@@ -4,7 +4,7 @@
 
 A WebAssembly implementation of CBOR Object Signing and Encryption (COSE), [RFC 9052] and [RFC 9053] for Node.js.
 
-COSE cryptographicaly protects a payload with signatures, encryption or MACs, in the CBOR format.
+COSE cryptographically protects a payload with signatures, encryption or MACs, in the CBOR format.
 
 ## Features
 
@@ -20,7 +20,7 @@ COSE cryptographicaly protects a payload with signatures, encryption or MACs, in
 
 ## Requirements
 
-Node.js 22.10 or later. The assymetric operations use the built-in `node:crypto` module.
+Node.js 24.15 or later. The asymmetric operations use the built-in `node:crypto` module.
 
 ## Usage 
 
@@ -34,8 +34,8 @@ const {CoseMessage, CoseHeader, CoseKey, Alg, Kty, Crv, Bucket} = require("cose-
 const key = new CoseKey();
 key.set_kty(Kty.OKP);
 key.set_crv(Crv.ED25519);
-key.set_x(Buffer.from(""));
-key.set_y(Buffer.from(""));
+key.set_x(Buffer.from("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"));
+key.set_d(Buffer.from("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"));
 
 const header = new CoseHeader();
 header.set_alg(Alg.EDDSA, Bucket.Protected);
@@ -71,11 +71,11 @@ to `set_*` and `add_*` methods are moved into the object.
 ## Cryptographic backend
 
 - Signatures, ECDH, RSA and X.509: `node:crypto` (OpenSSL).
-- Symmetric encryption, MACs key wrap and key derivation: [RustCrypt], inside the WebAssembly
+- Symmetric encryption, MACs, key wrap and key derivation: [RustCrypto], inside the WebAssembly
   module.
 
 ECDSA signatures from `node:crypto` are randomized: [RFC 9053] recommends deterministic ECDSA, which
-[cose-rust] uses. Both are valid and verify the same way, but the same input produces differnt
+[cose-rust] uses. Both are valid and verify the same way, but the same input produces different
 signature bytes on each run.
 
 ## Testing
@@ -87,10 +87,10 @@ Every message type is tested both ways, encoding and decoding, against:
   meant to fail.
 - Malformed input (truncated signatures, ciphertexts and wrapped keys, wrong IV lengths), which must
   return an error instead of panicking.
-- The JavaScript API itself: ownership of attached objects, copies from getters and errors reaching
-  JavaScript as `CoseError`.
+- The JavaScript API itself: ownership of attached objects, copies from getters, errors reaching
+  JavaScript as `CoseError` and tests for the examples given in [Examples](docs/Examples.md).
 
-The same test suites run agains [cose-rust], the Rust version of this library, with identical
+The same test suites run against [cose-rust], the Rust version of this library, with identical
 results apart from the randomized ECDSA signatures.
 
 ## License

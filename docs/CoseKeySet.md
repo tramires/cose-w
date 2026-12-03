@@ -1,6 +1,6 @@
 # CoseKeySet
 
-## Getters
+## Properties 
 
 | Name | Setter | Description |
 |------|--------|-------------|
@@ -12,6 +12,6 @@
 |------|-------------|
 | `new CoseKeySet()` | COSE\_KeySet constructor. | 
 | `add_key(cosekey)` | Adds a COSE key to the COSE\_KeySet. | 
-| `get_key(kid)` | Returns a COSE key from the COSE\_KeySet with a given Key ID. |
+| `get_key(kid)` | Returns a copy COSE key from the COSE\_KeySet with a given Key ID, or `undefined` if the Key ID isn't present. |
 | `encode()` | Encodes the COSE\_KeySet into `bytes`. | 
 | `decode()` | Decodes `bytes` into COSE\_KeySet object. | 
