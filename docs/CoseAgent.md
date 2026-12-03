@@ -1,30 +1,35 @@
-# CoseAgent documentation
+# CoseAgent
 
-Module to build COSE message agents (signers, recipients and counter signers).
+A signer, a recipient or a counter signer.
+
+## Optional parameters
+
+`external_aad`/`aad` is optional: pass `null` for none.
 
 ## Constructors:
 
 | Name |  Description |
 | ---- | ----------- |
-| `new` | Initiates a COSE Agent for signer/recipient. | 
-| `new_counter_sig` | Initiates a COSE Agent for counter signatures. | 
+| `new CoseAgent()` | Signer or recipient. | 
+| `CoseAgent.new_counter_sig()` | Counter signer. | 
 
 ## Properties
 
-| Name | Type | Getter | Setter | Description |
-| ---- | ---- | ------ | ------ | ----------- |
-| `header` | [CoseHeader](CoseHeader.md) | Yes | Yes | COSE header object. | 
-| `payload` | `Uint8Array` | Yes | No | Payload of the agent object (ciphertext or signature). |
-
-When decoding a COSE message, after the function `init_decoding`, all the COSE message parameters will be accessible by the previously listed getters.
+| Name | Access | Description |
+|------|--------|-------------|
+| `payload` | `read` | Signature (signer) or encrypted key (recipient). |
 
 ## Methods 
 
-| Name | Parameters | Returns | Description |
-| ---- | ---------- | ------- | ----------- |
-| `key(key: CoseKey)` | `key`: COSE key. | --- |  Sets the COSE key to be used. | 
-| `ephemeral_key(key: CoseKey, prot: bool, crit: bool)` | `key`: COSE ephemeral key. <br/> `prot`: If its to be included in protected header. <br/> `crit`: If its to be included in `crit` COSE array. | --- | Sets the COSE ephemeral key for Direct Key Agreement. | 
-| `static_key(key: CoseKey, prot: bool, crit: bool)` | `key`: COSE static key. <br/> `prot`: If to be included in protected header. <br/> `crit`: If its to be included in `crit` COSE array. | --- | Sets the COSE static key for Direct Key Agreement. | 
-| `static_kid(kid: Uint8Array, key: CoseKey, prot: bool, crit: bool)` | `kid`: Static Key ID. <br/> `key`: COSE static key. <br/> `prot`: If to be included in protected header. <br/> `crit`: If its to be included in `crit` COSE array. | --- | Sets the COSE static key for Direct Key Agreement, including only the Key ID on the final COSE message. | 
-| `add_signature(signature: Uint8Array)` | `signature`: COSE signature. | --- | Sets the Counter Signature (Method to be used when the counter signature is produced externally. | 
+| Name | Description |
+|------|-------------|
+| `header()` | Copy of the header. To change it, build a header and use `set_header`. |
+| `set_header(header)` | Sets the header. The header object is moved in. |
+| `key(key)` | Sets the key used to sign, verify, encrypt or decrypt. |
+| `sign_counter(counter, external_aad)` | Sign `counter` over this agent and attaches it. |
+| `verify_counter(index, key, external_aad` | Verifies counter signature `index` with `key`. |
+| `counter_to_sign(counter, external_aad` | Bytes to sign externally for `counter`. |
+| `add_signature(signature)` | Adds an externally made signature. | 
+| `add_counter_signature(counter)` | Attaches an exteranlly signed counter signer. | 
+| `counter_to_verify(index, external_aad)` | Bytes to verify externally for counter `index`. | 
 

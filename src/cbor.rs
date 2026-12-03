@@ -157,6 +157,20 @@ impl Decoder {
         }
     }
 
+    fn take(&mut self, n: usize) -> Result<&[u8], Error> {
+        let start = self.index;
+        let end = start
+            .checked_add(n)
+            .filter(|&e| e <= self.encoded.len())
+            .ok_or(Error::Eof)?;
+        self.index = end;
+        Ok(&self.encoded[start..end])
+    }
+
+    fn take_array<const N: usize>(&mut self) -> Result<[u8; N], Error> {
+        self.take(N)?.try_into().map_err(|_| Error::Eof)
+    }
+
     pub fn skip(&mut self) {
         self.index += 1;
     }
@@ -174,36 +188,24 @@ impl Decoder {
         }
         let first_byte = self.encoded[self.index];
         let major_u8 = major + CBOR_MAX;
-        let out: u64;
         if first_byte >= major && first_byte < major_u8 {
             self.index += 1;
-            out = (first_byte - major) as u64;
+            Ok((first_byte - major) as u64)
         } else if first_byte >= major_u8 && first_byte <= major_u8 + 3 {
             self.index += 1;
             let ai = first_byte - (major_u8);
             if ai == 0 {
-                out = u8::from_be_bytes([self.encoded[self.index]]) as u64;
-                self.index += 1;
+                Ok(u8::from_be_bytes(self.take_array()?) as u64)
             } else if ai == 1 {
-                out = u16::from_be_bytes(
-                    self.encoded[self.index..self.index + 2].try_into().unwrap(),
-                ) as u64;
-                self.index += 2;
+                Ok(u16::from_be_bytes(self.take_array()?) as u64)
             } else if ai == 2 {
-                out = u32::from_be_bytes(
-                    self.encoded[self.index..self.index + 4].try_into().unwrap(),
-                ) as u64;
-                self.index += 4;
+                Ok(u32::from_be_bytes(self.take_array()?) as u64)
             } else {
-                out = u64::from_be_bytes(
-                    self.encoded[self.index..self.index + 8].try_into().unwrap(),
-                ) as u64;
-                self.index += 8;
+                Ok(u64::from_be_bytes(self.take_array()?))
             }
         } else {
-            return Err(Error::UnexpectedType(Type::of(first_byte)));
+            Err(Error::UnexpectedType(Type::of(first_byte)))
         }
-        Ok(out)
     }
     pub fn object(&mut self) -> Result<usize, Error> {
         usize::try_from(self.major_ai(MAJOR_O)?).map_err(|_| Error::Overflow)
@@ -213,17 +215,12 @@ impl Decoder {
     }
     pub fn text(&mut self) -> Result<String, Error> {
         let size = usize::try_from(self.major_ai(MAJOR_T)?).map_err(|_| Error::Overflow)?;
-        let v = str::from_utf8(&self.encoded[self.index..self.index + size])
-            .map_err(|_| Error::InvalidUtf8)?
-            .to_string();
-        self.index += size;
-        Ok(v)
+        let text = str::from_utf8(self.take(size)?).map_err(|_| Error::InvalidUtf8)?;
+        Ok(text.to_string())
     }
     pub fn bytes(&mut self) -> Result<Vec<u8>, Error> {
         let size = usize::try_from(self.major_ai(MAJOR_B)?).map_err(|_| Error::Overflow)?;
-        let v = self.encoded[self.index..(self.index + size)].to_vec();
-        self.index += size;
-        Ok(v)
+        Ok(self.take(size)?.to_vec())
     }
     pub fn u32(&mut self) -> Result<u32, Error> {
         u32::try_from(self.major_ai(MAJOR_POS)?).map_err(|_| Error::Overflow)

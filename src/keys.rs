@@ -104,24 +104,6 @@ pub(crate) const CURVE_NAMES: &[(&str, i32)] = &[
     ("secp256k1", SECP256K1),
 ];
 
-fn require(fields: &[(&Option<Vec<u8>>, CoseField)]) -> CoseResult {
-    match fields.iter().find(|(v, _)| v.is_none()) {
-        Some((_, f)) => Err(CoseError::Missing(*f)),
-        None => Ok(()),
-    }
-}
-
-fn not_allowed(fields: &[(&Option<Vec<u8>>, CoseField)]) -> CoseResult {
-    match fields.iter().find(|(v, _)| v.is_some()) {
-        Some((_, f)) => Err(CoseError::Invalid(*f)),
-        None => Ok(()),
-    }
-}
-
-pub(crate) fn required_bytes(field: &Option<Vec<u8>>, name: CoseField) -> CoseResultWithRet<&[u8]> {
-    required(field, name).map(Vec::as_slice)
-}
-
 /// cose-key structure.
 #[wasm_bindgen]
 #[derive(Clone, Default)]
@@ -210,14 +192,6 @@ impl CoseKey {
                 .map(|p| p.iter().map(|v| Uint8Array::from(v.as_slice())).collect())
                 .collect()
         })
-    }
-    fn reg_label(&mut self, label: i32) {
-        self.used.retain(|&x| x != label);
-        self.used.push(label);
-    }
-
-    pub(crate) fn remove_label(&mut self, label: i32) {
-        self.used.retain(|&x| x != label);
     }
 
     /// Sets the algorithm identifier
@@ -358,6 +332,31 @@ impl CoseKey {
         Ok(())
     }
 
+    /// Encodes the cose-Key.
+    pub fn encode(&mut self) -> CoseResult {
+        let mut e = Encoder::new();
+        if self.alg.is_some() {
+            self.verify_kty()?;
+        } else {
+            self.verify_curve()?;
+        }
+        self.encode_key(&mut e)?;
+        self.bytes = e.into_bytes();
+        Ok(())
+    }
+
+    /// Decodes the cose-Key.
+    pub fn decode(&mut self) -> CoseResult {
+        let mut d = Decoder::new(self.bytes.clone());
+        self.decode_key(&mut d)?;
+        if self.alg.is_some() {
+            self.verify_kty()?;
+        } else {
+            self.verify_curve()?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn verify_curve(&self) -> CoseResult {
         let kty = self.kty.ok_or(CoseError::Missing(CoseField::Kty))?;
         if kty == SYMMETRIC || kty == RSA {
@@ -379,19 +378,6 @@ impl CoseKey {
             return Err(CoseError::Invalid(CoseField::Kty));
         }
         self.verify_curve()?;
-        Ok(())
-    }
-
-    /// Encodes the cose-Key.
-    pub fn encode(&mut self) -> CoseResult {
-        let mut e = Encoder::new();
-        if self.alg.is_some() {
-            self.verify_kty()?;
-        } else {
-            self.verify_curve()?;
-        }
-        self.encode_key(&mut e)?;
-        self.bytes = e.into_bytes();
         Ok(())
     }
 
@@ -533,18 +519,6 @@ impl CoseKey {
         Ok(())
     }
 
-    /// Decodes the cose-Key.
-    pub fn decode(&mut self) -> CoseResult {
-        let mut d = Decoder::new(self.bytes.clone());
-        self.decode_key(&mut d)?;
-        if self.alg.is_some() {
-            self.verify_kty()?;
-        } else {
-            self.verify_curve()?;
-        }
-        Ok(())
-    }
-
     pub(crate) fn decode_key(&mut self, d: &mut Decoder) -> CoseResult {
         let mut label: i32;
         self.used.clear();
@@ -661,6 +635,7 @@ impl CoseKey {
             _ => Err(CoseError::Invalid(CoseField::Kty)),
         }
     }
+
     pub(crate) fn get_pub_key(&self) -> CoseResultWithRet<Vec<u8>> {
         let kty = self.kty.ok_or(CoseError::Missing(CoseField::Kty))?;
         match kty {
@@ -695,6 +670,15 @@ impl CoseKey {
             _ => Err(CoseError::Invalid(CoseField::Kty)),
         }
     }
+
+    pub(crate) fn remove_label(&mut self, label: i32) {
+        self.used.retain(|&x| x != label);
+    }
+
+    fn reg_label(&mut self, label: i32) {
+        self.used.retain(|&x| x != label);
+        self.used.push(label);
+    }
 }
 
 /// cose-keySet structure.
@@ -708,8 +692,10 @@ pub struct CoseKeySet {
     pub bytes: Vec<u8>,
 }
 
+#[wasm_bindgen]
 impl CoseKeySet {
     /// Creates a new empty structure.
+    #[wasm_bindgen(constructor)]
     pub fn new() -> CoseKeySet {
         CoseKeySet {
             keys: Vec::new(),
@@ -762,4 +748,22 @@ impl CoseKeySet {
             .find(|key| key.kid.as_deref() == Some(kid))
             .cloned()
     }
+}
+
+fn require(fields: &[(&Option<Vec<u8>>, CoseField)]) -> CoseResult {
+    match fields.iter().find(|(v, _)| v.is_none()) {
+        Some((_, f)) => Err(CoseError::Missing(*f)),
+        None => Ok(()),
+    }
+}
+
+fn not_allowed(fields: &[(&Option<Vec<u8>>, CoseField)]) -> CoseResult {
+    match fields.iter().find(|(v, _)| v.is_some()) {
+        Some((_, f)) => Err(CoseError::Invalid(*f)),
+        None => Ok(()),
+    }
+}
+
+pub(crate) fn required_bytes(field: &Option<Vec<u8>>, name: CoseField) -> CoseResultWithRet<&[u8]> {
+    required(field, name).map(Vec::as_slice)
 }

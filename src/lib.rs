@@ -23,13 +23,12 @@ macro_rules! cose_ids {
 }
 
 pub(crate) mod cbor;
-pub mod common;
-pub mod errors;
-pub mod headers;
-pub mod keys;
+pub(crate) mod common;
+pub(crate) mod cose_struct;
 
 pub mod agent;
 pub mod algs;
+pub mod errors;
+pub mod headers;
+pub mod keys;
 pub mod message;
-
-pub(crate) mod cose_struct;

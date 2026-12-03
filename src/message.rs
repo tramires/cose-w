@@ -46,35 +46,6 @@ const TAGS: [[u64; 2]; 3] = [
     [ENC0_TAG, ENC_TAG],
 ];
 
-fn content<'a>(
-    context: usize,
-    payload: &'a Vec<u8>,
-    secured: &'a Vec<u8>,
-) -> CoseResultWithRet<&'a Vec<u8>> {
-    let (content, field) = if context == ENC {
-        (secured, CoseField::Ciphertext)
-    } else {
-        (payload, CoseField::Payload)
-    };
-    if content.is_empty() {
-        return Err(CoseError::Missing(field));
-    }
-    Ok(content)
-}
-fn content_iv(
-    header: &CoseHeader,
-    base_iv: &Option<Vec<u8>>,
-    alg: &i32,
-) -> CoseResultWithRet<Vec<u8>> {
-    if header.iv.is_some() && header.partial_iv.is_some() {
-        return Err(CoseError::IvandPartialIv);
-    }
-    match base_iv {
-        Some(v) => algs::gen_iv(required(&header.partial_iv, CoseField::PartialIv)?, v, alg),
-        None => Ok(required(&header.iv, CoseField::Iv)?.clone()),
-    }
-}
-
 /// Structure to encode/decode cose-sign and cose-sign1 messages
 #[wasm_bindgen]
 pub struct CoseMessage {
@@ -169,19 +140,33 @@ impl CoseMessage {
         self.header.clone()
     }
 
-    /// Sets agent header
-    pub fn set_header(&mut self, header: CoseHeader) {
-        self.header = header;
-    }
-
     /// get the length of agents
     pub fn agents_len(&self) -> usize {
         self.agents.len()
     }
 
+    /// Sets agent header
+    pub fn set_header(&mut self, header: CoseHeader) {
+        self.header = header;
+    }
+
     /// sets the key of signer/recipient `i`
     pub fn agent_key(&mut self, i: usize, key: &CoseKey) -> CoseResult {
         self.agent(i)?.key(key)
+    }
+
+    /// Copy of signer/recipient `i` header
+    pub fn agent_header(&mut self, i: usize) -> CoseResultWithRet<CoseHeader> {
+        self.agents
+            .get(i)
+            .map(|agent| agent.header.clone())
+            .ok_or(CoseError::Missing(CoseField::Agent))
+    }
+
+    /// Copy of signer/recipient `i` header
+    pub fn agent_set_header(&mut self, i: usize, header: CoseHeader) -> CoseResult {
+        self.agent(i)?.header = header;
+        Ok(())
     }
 
     /// counter sign the agent `i` and add counter signature
@@ -228,6 +213,101 @@ impl CoseMessage {
     /// Add counter signature that was signed externally on agent `i`
     pub fn agent_add_counter_sig(&mut self, i: usize, counter: CoseAgent) -> CoseResult {
         self.agent(i)?.add_counter_sig(counter)
+    }
+
+    /// Returns the content to sign by the counter signature externally.
+    ///
+    /// - `external_aad`: see [External AAD](crate::message#external-aad).
+    pub fn counter_to_sign(
+        &self,
+        counter: &mut CoseAgent,
+        external_aad: Option<Vec<u8>>,
+    ) -> CoseResultWithRet<Vec<u8>> {
+        self.require_secured()?;
+        let content = content(self.context, &self.payload, &self.secured)?;
+        counter.get_sign_content(
+            content,
+            &external_aad.unwrap_or_default(),
+            &self.ph_bstr,
+            self.counter_other(),
+        )
+    }
+
+    /// Returns the bytes covered by counter signature `i`, to verify externally.
+    ///
+    /// - `external_aad`: see [External AAD](crate::message#external-aad).
+    pub fn counter_to_verify(
+        &self,
+        i: usize,
+        external_aad: Option<Vec<u8>>,
+    ) -> CoseResultWithRet<Vec<u8>> {
+        self.require_secured()?;
+        let content = content(self.context, &self.payload, &self.secured)?;
+        self.header
+            .counters
+            .get(i)
+            .ok_or(CoseError::Missing(CoseField::CounterSignature))?
+            .to_be_signed(
+                &self.ph_bstr,
+                &external_aad.unwrap_or_default(),
+                content,
+                self.counter_other(),
+            )
+    }
+
+    /// Sign and Add a counter signature to the message.
+    ///
+    /// - `external_aad`: see [External AAD](CoseMessage#external-aad).
+    pub fn sign_counter(
+        &mut self,
+        mut counter: CoseAgent,
+        external_aad: Option<Vec<u8>>,
+    ) -> CoseResult {
+        self.require_secured()?;
+        let content = content(self.context, &self.payload, &self.secured)?;
+        counter.sign(
+            content,
+            &external_aad.unwrap_or_default(),
+            &self.ph_bstr,
+            self.counter_other(),
+        )?;
+        self.add_counter_sig(counter)
+    }
+
+    /// Verifies a counter signature on the message.
+    ///
+    /// - `i`: Index of the counter signature to verify
+    /// - `external_aad`: see [External AAD](CoseMessage#external-aad).
+    pub fn verify_counter(
+        &mut self,
+        i: usize,
+        key: &keys::CoseKey,
+        external_aad: Option<Vec<u8>>,
+    ) -> CoseResult {
+        let external_aad = external_aad.as_deref();
+        self.require_secured()?;
+        let content = content(self.context, &self.payload, &self.secured)?;
+        self.header
+            .counters
+            .get_mut(i)
+            .ok_or(CoseError::Missing(CoseField::CounterSignature))?
+            .key(key)?;
+        let counter = &self.header.counters[i];
+        if !counter.verify(
+            content,
+            external_aad.unwrap_or_default(),
+            &self.ph_bstr,
+            self.counter_other(),
+        )? {
+            return Err(CoseError::Invalid(CoseField::CounterSignature));
+        }
+        Ok(())
+    }
+
+    /// Adds an already signed counter signature to the signer/recipient
+    pub fn add_counter_sig(&mut self, counter: CoseAgent) -> CoseResult {
+        self.require_secured()?;
+        self.header.add_counter(counter)
     }
 
     /// Adds a signer/recipient to the message.
@@ -311,223 +391,6 @@ impl CoseMessage {
         Ok(())
     }
 
-    fn counter_other(&self) -> Option<&[u8]> {
-        match self.context {
-            SIG if self.agents.is_empty() => Some(&self.secured),
-            MAC => Some(&self.secured),
-            _ => None,
-        }
-    }
-
-    /// Sign and Add a counter signature to the message.
-    ///
-    /// - `external_aad`: see [External AAD](CoseMessage#external-aad).
-    pub fn sign_counter(
-        &mut self,
-        mut counter: CoseAgent,
-        external_aad: Option<Vec<u8>>,
-    ) -> CoseResult {
-        self.require_secured()?;
-        let content = content(self.context, &self.payload, &self.secured)?;
-        counter.sign(
-            content,
-            &external_aad.unwrap_or_default(),
-            &self.ph_bstr,
-            self.counter_other(),
-        )?;
-        self.add_counter_sig(counter)
-    }
-
-    /// Verifies a counter signature on the message.
-    ///
-    /// - `i`: Index of the counter signature to verify
-    /// - `external_aad`: see [External AAD](CoseMessage#external-aad).
-    pub fn verify_counter(
-        &mut self,
-        i: usize,
-        key: &keys::CoseKey,
-        external_aad: Option<Vec<u8>>,
-    ) -> CoseResult {
-        let external_aad = external_aad.as_deref();
-        self.require_secured()?;
-        let content = content(self.context, &self.payload, &self.secured)?;
-        self.header
-            .counters
-            .get_mut(i)
-            .ok_or(CoseError::Missing(CoseField::CounterSignature))?
-            .key(key)?;
-        let counter = &self.header.counters[i];
-        if !counter.verify(
-            content,
-            external_aad.unwrap_or_default(),
-            &self.ph_bstr,
-            self.counter_other(),
-        )? {
-            return Err(CoseError::Invalid(CoseField::CounterSignature));
-        }
-        Ok(())
-    }
-
-    /// Returns the content to sign by the counter signature externally.
-    ///
-    /// - `external_aad`: see [External AAD](crate::message#external-aad).
-    pub fn counter_to_sign(
-        &self,
-        counter: &mut CoseAgent,
-        external_aad: Option<Vec<u8>>,
-    ) -> CoseResultWithRet<Vec<u8>> {
-        self.require_secured()?;
-        let content = content(self.context, &self.payload, &self.secured)?;
-        counter.get_sign_content(
-            content,
-            &external_aad.unwrap_or_default(),
-            &self.ph_bstr,
-            self.counter_other(),
-        )
-    }
-
-    /// Returns the bytes covered by counter signature `i`, to verify externally.
-    ///
-    /// - `external_aad`: see [External AAD](crate::message#external-aad).
-    pub fn counter_to_verify(
-        &self,
-        i: usize,
-        external_aad: Option<Vec<u8>>,
-    ) -> CoseResultWithRet<Vec<u8>> {
-        self.require_secured()?;
-        let content = content(self.context, &self.payload, &self.secured)?;
-        self.header
-            .counters
-            .get(i)
-            .ok_or(CoseError::Missing(CoseField::CounterSignature))?
-            .to_be_signed(
-                &self.ph_bstr,
-                &external_aad.unwrap_or_default(),
-                content,
-                self.counter_other(),
-            )
-    }
-
-    /// Adds an already signed counter signature to the signer/recipient
-    pub fn add_counter_sig(&mut self, counter: CoseAgent) -> CoseResult {
-        self.require_secured()?;
-        self.header.add_counter(counter)
-    }
-
-    fn require_secured(&self) -> CoseResult {
-        let secured = if self.context == SIG && !self.agents.is_empty() {
-            self.agents.iter().all(|agent| agent.enc)
-        } else {
-            !self.secured.is_empty()
-        };
-        if secured {
-            Ok(())
-        } else {
-            Err(CoseError::NotSecured)
-        }
-    }
-
-    fn seal(
-        &self,
-        key: &Vec<u8>,
-        alg: i32,
-        aad: &[u8],
-        base_iv: &Option<Vec<u8>>,
-        single: bool,
-    ) -> CoseResultWithRet<Vec<u8>> {
-        if self.context == ENC {
-            let iv = content_iv(&self.header, base_iv, &alg)?;
-            let structure = if single {
-                cose_struct::ENCRYPT0
-            } else {
-                cose_struct::ENCRYPT
-            };
-            let to_enc = cose_struct::encrypt_structure(structure, &self.ph_bstr, &aad)?;
-            algs::encrypt(alg, &key, &iv, &self.payload, &to_enc)
-        } else {
-            let structure = if single {
-                cose_struct::MAC0
-            } else {
-                cose_struct::MAC
-            };
-            let to_mac = cose_struct::mac_structure(structure, &self.ph_bstr, &aad, &self.payload)?;
-            algs::mac(alg, &key, &to_mac)
-        }
-    }
-
-    fn secure_single(&mut self, aad: &[u8]) -> CoseResult {
-        if !self.key_encode {
-            return Err(CoseError::MissingKey);
-        }
-        let alg = self.header.get_alg()?;
-        if !algs::CONTENT_ALGS[self.context].contains(&alg) {
-            return Err(CoseError::Invalid(CoseField::Alg));
-        }
-        self.secured = if self.context == SIG {
-            let to_sign = cose_struct::sign_structure(
-                cose_struct::SIGNATURE1,
-                &self.ph_bstr,
-                &[],
-                &aad,
-                &self.payload,
-                None,
-            )?;
-            algs::sign(alg, self.crv, &self.priv_key, &to_sign)?
-        } else {
-            self.seal(&self.priv_key, alg, aad, &self.base_iv, true)?
-        };
-        Ok(())
-    }
-
-    fn sign_agents(&mut self, aad: &[u8]) -> CoseResult {
-        for agent in &mut self.agents {
-            if !algs::SIGNING_ALGS.contains(&agent.header.get_alg()?) {
-                return Err(CoseError::Invalid(CoseField::Alg));
-            }
-            agent.sign(&self.payload, aad, &self.ph_bstr, None)?;
-            agent.enc = true;
-        }
-        Ok(())
-    }
-
-    fn secure_recipients(&mut self, aad: &[u8]) -> CoseResult {
-        let alg = self.header.get_alg()?;
-        let f_alg = self.agents[0].header.get_alg()?;
-        let cek = if f_alg == algs::DIRECT {
-            if self.agents.len() > 1 {
-                return Err(CoseError::DirectAlgMultipleRecipients);
-            }
-            if !self.agents[0].header.protected.is_empty() {
-                return Err(CoseError::DirectAlgProtectedHeader);
-            }
-            if !allows(&self.agents[0].key_ops, KO[self.context][0]) {
-                return Err(CoseError::Invalid(CoseField::KeyOp));
-            }
-            self.agents[0].s_key.clone()
-        } else if algs::ECDH_H.contains(&f_alg) {
-            if self.agents.len() > 1 {
-                return Err(CoseError::DirectAlgMultipleRecipients);
-            }
-            let size = algs::get_cek_size(alg)?;
-            self.agents[0].derive_key(&Vec::new(), size, true, &alg)?
-        } else {
-            let mut cek = algs::gen_random_key(alg)?;
-            for agent in &mut self.agents {
-                let a_alg = agent.header.get_alg()?;
-                if a_alg == algs::DIRECT || algs::ECDH_H.contains(&a_alg) {
-                    return Err(CoseError::DirectAlgMultipleRecipients);
-                }
-                cek = agent.derive_key(&cek, cek.len(), true, &alg)?;
-            }
-            cek
-        };
-        for agent in &mut self.agents {
-            agent.enc = true;
-        }
-        self.secured = self.seal(&cek, alg, aad, &self.agents[0].base_iv, false)?;
-        Ok(())
-    }
-
     /// Function to secure the content, sign, encrypt or mac depending on the COSE message type.
     ///
     /// - `external_aad`: see [External AAD](CoseMessage#external-aad).
@@ -560,97 +423,6 @@ impl CoseMessage {
     pub fn encode_detached(&mut self) -> CoseResultWithRet<Vec<u8>> {
         self.encode_with(false)?;
         Ok(content(self.context, &self.payload, &self.secured)?.to_vec())
-    }
-
-    fn encode_with(&mut self, attached: bool) -> CoseResult {
-        self.require_secured()?;
-        let mult = !self.agents.is_empty();
-        let t = usize::from(mult);
-        let mut e = Encoder::new();
-        e.tag(TAGS[self.context][t]);
-        e.array(SIZES[self.context][t]);
-        e.bytes(self.ph_bstr.as_slice());
-        self.header.encode_unprotected(&mut e)?;
-        if attached {
-            e.bytes(content(self.context, &self.payload, &self.secured)?);
-        } else {
-            e.null();
-        }
-        if self.context == MAC || (!mult && self.context == SIG) {
-            e.bytes(&self.secured);
-        }
-        if mult {
-            e.array(self.agents.len());
-            for a in &mut self.agents {
-                a.encode(&mut e)?;
-            }
-        }
-        self.bytes = e.into_bytes();
-        self.header.labels_found.clear();
-        Ok(())
-    }
-
-    fn decode_tag(&self, d: &mut Decoder) -> CoseResultWithRet<(Option<u64>, usize)> {
-        let tag = match d.peek()? {
-            Type::Tag => {
-                let v = d.tag()?;
-                if !TAGS[self.context].contains(&v) {
-                    return Err(CoseError::Invalid(CoseField::Tag));
-                }
-                Some(v)
-            }
-            _ => None,
-        };
-
-        let len = d.array()?;
-        Ok((tag, len))
-    }
-
-    fn decode_headers(&mut self, d: &mut Decoder) -> CoseResult {
-        self.ph_bstr = ph_bstr(d.bytes())?;
-        if !self.ph_bstr.is_empty() {
-            self.header.decode_protected_bstr(&self.ph_bstr)?;
-        }
-        self.header.decode_unprotected(d, false)?;
-        self.header.labels_found.clear();
-        Ok(())
-    }
-
-    fn decode_trailer(&mut self, d: &mut Decoder, tag: Option<u64>, len: usize) -> CoseResult {
-        if self.context == MAC {
-            self.secured = d.bytes()?;
-            if self.secured.is_empty() {
-                return Err(CoseError::Missing(CoseField::Mac));
-            }
-        }
-
-        let form = |f: usize| {
-            tag.is_none_or(|t| t == TAGS[self.context][f] && len == SIZES[self.context][f])
-        };
-
-        match d.peek() {
-            Ok(Type::Array) if form(1) => {
-                let r_len = d.array()?;
-                for _ in 0..r_len {
-                    let mut agent = CoseAgent::new();
-                    agent.context = CONTEXTS[self.context].to_string();
-                    d.array()?;
-                    agent.ph_bstr = ph_bstr(d.bytes())?;
-                    agent.decode(d)?;
-                    agent.enc = true;
-                    self.agents.push(agent);
-                }
-            }
-            Ok(Type::Bytes) if self.context == SIG && form(0) => {
-                self.secured = d.bytes()?;
-                if self.secured.is_empty() {
-                    return Err(CoseError::Missing(CoseField::Signature));
-                }
-            }
-            Err(Error::Eof) if self.context != SIG && form(0) => {}
-            _ => return Err(CoseError::InvalidCoseStructure),
-        }
-        Ok(())
     }
 
     /// Parses [`bytes`](Self::bytes) into the message headers, content and signers/recipients.
@@ -701,6 +473,191 @@ impl CoseMessage {
         }
 
         self.decode_trailer(&mut d, tag, len)
+    }
+
+    /// Verifies or decrypts the message and returns its payload.
+    ///
+    /// Requires [`init_decoder`](Self::init_decoder) and a key set on the message with
+    /// [`key`](Self::key) for signle agent messages, or on the agent (signer/recipient) for
+    /// multiple agent messages.
+    pub fn decode(
+        &mut self,
+        external_aad: Option<Vec<u8>>,
+        agent: Option<usize>,
+    ) -> CoseResultWithRet<Vec<u8>> {
+        let aad = external_aad.unwrap_or_default();
+        if self.agents.is_empty() {
+            return self.open_single(&aad);
+        }
+        let index = agent.ok_or(CoseError::Missing(CoseField::Signer))?;
+        if index >= self.agents.len() {
+            return Err(CoseError::Missing(CoseField::Signer));
+        }
+        if self.context == SIG {
+            self.verify_agent(index, &aad)
+        } else {
+            self.open_recipient(index, &aad)
+        }
+    }
+
+    /// The encoded message without its leading CBOR tag, for protocols where the message type is
+    /// known from context. `None` before [`encode`](Self::encode) or
+    /// [`encode_detached`](Self::encode_detached).
+    #[must_use]
+    pub fn untagged_bytes(&self) -> Option<Vec<u8>> {
+        let tag_len = match self.bytes.first()? {
+            0b110_00000..=0b110_10111 => 1, // tag major 110 + immediate (cose-sign1/mac0/encrypt0)
+            0b110_11000 => 2,               // tag major 110 + 1-byte value (cose-sign/mac/encrypt)
+            _ => return None,
+        };
+        self.bytes.get(tag_len..).map(<[u8]>::to_vec)
+    }
+
+    fn counter_other(&self) -> Option<&[u8]> {
+        match self.context {
+            SIG if self.agents.is_empty() => Some(&self.secured),
+            MAC => Some(&self.secured),
+            _ => None,
+        }
+    }
+    fn sign_agents(&mut self, aad: &[u8]) -> CoseResult {
+        for agent in &mut self.agents {
+            if !algs::SIGNING_ALGS.contains(&agent.header.get_alg()?) {
+                return Err(CoseError::Invalid(CoseField::Alg));
+            }
+            agent.sign(&self.payload, aad, &self.ph_bstr, None)?;
+            agent.enc = true;
+        }
+        Ok(())
+    }
+
+    fn secure_recipients(&mut self, aad: &[u8]) -> CoseResult {
+        let alg = self.header.get_alg()?;
+        let f_alg = self.agents[0].header.get_alg()?;
+        let cek = if f_alg == algs::DIRECT {
+            if self.agents.len() > 1 {
+                return Err(CoseError::DirectAlgMultipleRecipients);
+            }
+            if !self.agents[0].header.protected.is_empty() {
+                return Err(CoseError::DirectAlgProtectedHeader);
+            }
+            if !allows(&self.agents[0].key_ops, KO[self.context][0]) {
+                return Err(CoseError::Invalid(CoseField::KeyOp));
+            }
+            self.agents[0].s_key.clone()
+        } else if algs::ECDH_H.contains(&f_alg) {
+            if self.agents.len() > 1 {
+                return Err(CoseError::DirectAlgMultipleRecipients);
+            }
+            let size = algs::get_cek_size(alg)?;
+            self.agents[0].derive_key(&Vec::new(), size, true, &alg)?
+        } else {
+            let mut cek = algs::gen_random_key(alg)?;
+            for agent in &mut self.agents {
+                let a_alg = agent.header.get_alg()?;
+                if a_alg == algs::DIRECT || algs::ECDH_H.contains(&a_alg) {
+                    return Err(CoseError::DirectAlgMultipleRecipients);
+                }
+                cek = agent.derive_key(&cek, cek.len(), true, &alg)?;
+            }
+            cek
+        };
+        for agent in &mut self.agents {
+            agent.enc = true;
+        }
+        self.secured = self.seal(&cek, alg, aad, &self.agents[0].base_iv, false)?;
+        Ok(())
+    }
+
+    fn encode_with(&mut self, attached: bool) -> CoseResult {
+        self.require_secured()?;
+        let mult = !self.agents.is_empty();
+        let t = usize::from(mult);
+        let mut e = Encoder::new();
+        e.tag(TAGS[self.context][t]);
+        e.array(SIZES[self.context][t]);
+        e.bytes(self.ph_bstr.as_slice());
+        self.header.encode_unprotected(&mut e)?;
+        if attached {
+            e.bytes(content(self.context, &self.payload, &self.secured)?);
+        } else {
+            e.null();
+        }
+        if self.context == MAC || (!mult && self.context == SIG) {
+            e.bytes(&self.secured);
+        }
+        if mult {
+            e.array(self.agents.len());
+            for a in &mut self.agents {
+                a.encode(&mut e)?;
+            }
+        }
+        self.bytes = e.into_bytes();
+        self.header.labels_found.clear();
+        Ok(())
+    }
+
+    fn decode_headers(&mut self, d: &mut Decoder) -> CoseResult {
+        self.ph_bstr = ph_bstr(d.bytes())?;
+        if !self.ph_bstr.is_empty() {
+            self.header.decode_protected_bstr(&self.ph_bstr)?;
+        }
+        self.header.decode_unprotected(d, false)?;
+        self.header.labels_found.clear();
+        Ok(())
+    }
+
+    fn decode_trailer(&mut self, d: &mut Decoder, tag: Option<u64>, len: usize) -> CoseResult {
+        if self.context == MAC {
+            self.secured = d.bytes()?;
+            if self.secured.is_empty() {
+                return Err(CoseError::Missing(CoseField::Mac));
+            }
+        }
+
+        let form = |f: usize| {
+            tag.is_none_or(|t| t == TAGS[self.context][f] && len == SIZES[self.context][f])
+        };
+
+        match d.peek() {
+            Ok(Type::Array) if form(1) => {
+                let r_len = d.array()?;
+                for _ in 0..r_len {
+                    let mut agent = CoseAgent::new();
+                    agent.context = CONTEXTS[self.context].to_string();
+                    d.array()?;
+                    agent.ph_bstr = ph_bstr(d.bytes())?;
+                    agent.decode(d)?;
+                    agent.enc = true;
+                    self.agents.push(agent);
+                }
+            }
+            Ok(Type::Bytes) if self.context == SIG && form(0) => {
+                self.secured = d.bytes()?;
+                if self.secured.is_empty() {
+                    return Err(CoseError::Missing(CoseField::Signature));
+                }
+            }
+            Err(Error::Eof) if self.context != SIG && form(0) => {}
+            _ => return Err(CoseError::InvalidCoseStructure),
+        }
+        Ok(())
+    }
+
+    fn decode_tag(&self, d: &mut Decoder) -> CoseResultWithRet<(Option<u64>, usize)> {
+        let tag = match d.peek()? {
+            Type::Tag => {
+                let v = d.tag()?;
+                if !TAGS[self.context].contains(&v) {
+                    return Err(CoseError::Invalid(CoseField::Tag));
+                }
+                Some(v)
+            }
+            _ => None,
+        };
+
+        let len = d.array()?;
+        Ok((tag, len))
     }
 
     fn open(
@@ -755,16 +712,6 @@ impl CoseMessage {
         self.open(&self.priv_key, alg, aad, &self.base_iv, true)
     }
 
-    fn verify_agent(&self, index: usize, aad: &[u8]) -> CoseResultWithRet<Vec<u8>> {
-        let agent = &self.agents[index];
-        if agent.pub_key.is_empty() {
-            return Err(CoseError::MissingKey);
-        }
-        if !agent.verify(&self.payload, aad, &self.ph_bstr, None)? {
-            return Err(CoseError::Invalid(CoseField::Signature));
-        }
-        Ok(self.payload.clone())
-    }
     fn open_recipient(&mut self, index: usize, aad: &[u8]) -> CoseResultWithRet<Vec<u8>> {
         let alg = self.header.get_alg()?;
         let agent = &mut self.agents[index];
@@ -784,41 +731,108 @@ impl CoseMessage {
         self.open(&cek, alg, aad, &self.agents[index].base_iv, false)
     }
 
-    /// Verifies or decrypts the message and returns its payload.
-    ///
-    /// Requires [`init_decoder`](Self::init_decoder) and a key set on the message with
-    /// [`key`](Self::key) for signle agent messages, or on the agent (signer/recipient) for
-    /// multiple agent messages.
-    pub fn decode(
-        &mut self,
-        external_aad: Option<Vec<u8>>,
-        agent: Option<usize>,
+    fn verify_agent(&self, index: usize, aad: &[u8]) -> CoseResultWithRet<Vec<u8>> {
+        let agent = &self.agents[index];
+        if agent.pub_key.is_empty() {
+            return Err(CoseError::MissingKey);
+        }
+        if !agent.verify(&self.payload, aad, &self.ph_bstr, None)? {
+            return Err(CoseError::Invalid(CoseField::Signature));
+        }
+        Ok(self.payload.clone())
+    }
+
+    fn seal(
+        &self,
+        key: &Vec<u8>,
+        alg: i32,
+        aad: &[u8],
+        base_iv: &Option<Vec<u8>>,
+        single: bool,
     ) -> CoseResultWithRet<Vec<u8>> {
-        let aad = external_aad.unwrap_or_default();
-        if self.agents.is_empty() {
-            return self.open_single(&aad);
-        }
-        let index = agent.ok_or(CoseError::Missing(CoseField::Signer))?;
-        if index >= self.agents.len() {
-            return Err(CoseError::Missing(CoseField::Signer));
-        }
-        if self.context == SIG {
-            self.verify_agent(index, &aad)
+        if self.context == ENC {
+            let iv = content_iv(&self.header, base_iv, &alg)?;
+            let structure = if single {
+                cose_struct::ENCRYPT0
+            } else {
+                cose_struct::ENCRYPT
+            };
+            let to_enc = cose_struct::encrypt_structure(structure, &self.ph_bstr, &aad)?;
+            algs::encrypt(alg, &key, &iv, &self.payload, &to_enc)
         } else {
-            self.open_recipient(index, &aad)
+            let structure = if single {
+                cose_struct::MAC0
+            } else {
+                cose_struct::MAC
+            };
+            let to_mac = cose_struct::mac_structure(structure, &self.ph_bstr, &aad, &self.payload)?;
+            algs::mac(alg, &key, &to_mac)
         }
     }
 
-    /// The encoded message without its leading CBOR tag, for protocols where the message type is
-    /// known from context. `None` before [`encode`](Self::encode) or
-    /// [`encode_detached`](Self::encode_detached).
-    #[must_use]
-    pub fn untagged_bytes(&self) -> Option<Vec<u8>> {
-        let tag_len = match self.bytes.first()? {
-            0b110_00000..=0b110_10111 => 1, // tag major 110 + immediate (cose-sign1/mac0/encrypt0)
-            0b110_11000 => 2,               // tag major 110 + 1-byte value (cose-sign/mac/encrypt)
-            _ => return None,
+    fn secure_single(&mut self, aad: &[u8]) -> CoseResult {
+        if !self.key_encode {
+            return Err(CoseError::MissingKey);
+        }
+        let alg = self.header.get_alg()?;
+        if !algs::CONTENT_ALGS[self.context].contains(&alg) {
+            return Err(CoseError::Invalid(CoseField::Alg));
+        }
+        self.secured = if self.context == SIG {
+            let to_sign = cose_struct::sign_structure(
+                cose_struct::SIGNATURE1,
+                &self.ph_bstr,
+                &[],
+                &aad,
+                &self.payload,
+                None,
+            )?;
+            algs::sign(alg, self.crv, &self.priv_key, &to_sign)?
+        } else {
+            self.seal(&self.priv_key, alg, aad, &self.base_iv, true)?
         };
-        self.bytes.get(tag_len..).map(<[u8]>::to_vec)
+        Ok(())
+    }
+
+    fn require_secured(&self) -> CoseResult {
+        let secured = if self.context == SIG && !self.agents.is_empty() {
+            self.agents.iter().all(|agent| agent.enc)
+        } else {
+            !self.secured.is_empty()
+        };
+        if secured {
+            Ok(())
+        } else {
+            Err(CoseError::NotSecured)
+        }
+    }
+}
+
+fn content<'a>(
+    context: usize,
+    payload: &'a Vec<u8>,
+    secured: &'a Vec<u8>,
+) -> CoseResultWithRet<&'a Vec<u8>> {
+    let (content, field) = if context == ENC {
+        (secured, CoseField::Ciphertext)
+    } else {
+        (payload, CoseField::Payload)
+    };
+    if content.is_empty() {
+        return Err(CoseError::Missing(field));
+    }
+    Ok(content)
+}
+fn content_iv(
+    header: &CoseHeader,
+    base_iv: &Option<Vec<u8>>,
+    alg: &i32,
+) -> CoseResultWithRet<Vec<u8>> {
+    if header.iv.is_some() && header.partial_iv.is_some() {
+        return Err(CoseError::IvandPartialIv);
+    }
+    match base_iv {
+        Some(v) => algs::gen_iv(required(&header.partial_iv, CoseField::PartialIv)?, v, alg),
+        None => Ok(required(&header.iv, CoseField::Iv)?.clone()),
     }
 }

@@ -92,6 +92,7 @@ pub enum CoseField {
     Signature,
     Ciphertext,
     Mac,
+    Agent,
     KeyChain,
     X5Bag,
     X5Chain,

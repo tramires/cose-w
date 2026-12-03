@@ -39,7 +39,7 @@ use std::collections::BTreeMap;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_test::*;
 
-#[wasm_bindgen(module = "/js/test_fs.js")]
+#[wasm_bindgen(module = "/js/test_helpers.js")]
 extern "C" {
     fn examplesDir() -> Option<String>;
     fn readText(path: &str) -> String;

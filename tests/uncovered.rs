@@ -10,7 +10,7 @@ use cose::message::CoseMessage;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_test::*;
 
-#[wasm_bindgen(module = "/js/test_fs.js")]
+#[wasm_bindgen(module = "/js/test_helpers.js")]
 extern "C" {
     fn signExternal(d: &[u8], content: &[u8]) -> Vec<u8>;
 }

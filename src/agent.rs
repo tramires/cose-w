@@ -7,19 +7,18 @@ use crate::headers::CoseHeader;
 use crate::keys;
 use wasm_bindgen::prelude::*;
 
-fn load_key(
-    into: &mut Vec<u8>,
-    checked: bool,
-    is_empty: bool,
-    get: impl FnOnce() -> CoseResultWithRet<Vec<u8>>,
-) -> CoseResult {
-    if checked {
-        *into = get()?;
-    } else if is_empty {
-        *into = get().unwrap_or_default();
-    }
-    Ok(())
-}
+const KEY_OPS_SKEY: [i32; 8] = [
+    keys::KEY_OPS_DERIVE_BITS,
+    keys::KEY_OPS_DERIVE,
+    keys::KEY_OPS_DECRYPT,
+    keys::KEY_OPS_ENCRYPT,
+    keys::KEY_OPS_WRAP,
+    keys::KEY_OPS_UNWRAP,
+    keys::KEY_OPS_MAC_VERIFY,
+    keys::KEY_OPS_MAC,
+];
+
+const SIZE: usize = 3;
 
 /// COSE recipient, signer or counter-signature structure.
 #[wasm_bindgen]
@@ -45,19 +44,6 @@ getters! { CoseAgent, clone:
     payload-> Vec<u8>,
 }
 
-const KEY_OPS_SKEY: [i32; 8] = [
-    keys::KEY_OPS_DERIVE_BITS,
-    keys::KEY_OPS_DERIVE,
-    keys::KEY_OPS_DECRYPT,
-    keys::KEY_OPS_ENCRYPT,
-    keys::KEY_OPS_WRAP,
-    keys::KEY_OPS_UNWRAP,
-    keys::KEY_OPS_MAC_VERIFY,
-    keys::KEY_OPS_MAC,
-];
-
-const SIZE: usize = 3;
-
 #[wasm_bindgen]
 impl CoseAgent {
     /// Creates an empty CoseAgent structure.
@@ -75,10 +61,12 @@ impl CoseAgent {
         }
     }
 
+    /// Get a copy of header
     pub fn header(&self) -> CoseHeader {
         self.header.clone()
     }
 
+    /// Sets the header
     pub fn set_header(&mut self, header: CoseHeader) {
         self.header = header;
     }
@@ -129,59 +117,6 @@ impl CoseAgent {
         self.base_iv = key.base_iv.clone();
         self.key_ops = key.key_ops.clone();
         Ok(())
-    }
-
-    pub(crate) fn to_be_signed(
-        &self,
-        body_protected: &[u8],
-        external_aad: &[u8],
-        content: &[u8],
-        other: Option<&[u8]>,
-    ) -> CoseResultWithRet<Vec<u8>> {
-        let other = if self.v1 { None } else { other };
-        cose_struct::sign_structure(
-            &self.context,
-            body_protected,
-            &self.ph_bstr,
-            external_aad,
-            content,
-            other,
-        )
-    }
-
-    pub(crate) fn sign(
-        &mut self,
-        content: &[u8],
-        external_aad: &[u8],
-        body_protected: &[u8],
-        other: Option<&[u8]>,
-    ) -> CoseResult {
-        if !allows(&self.key_ops, keys::KEY_OPS_SIGN) {
-            return Err(CoseError::Invalid(CoseField::KeyOp));
-        }
-        self.ph_bstr = self.header.get_protected_bstr(false)?;
-        let to_sign = self.to_be_signed(&body_protected, &external_aad, &content, other)?;
-        self.payload = algs::sign(self.header.get_alg()?, self.crv, &self.s_key, &to_sign)?;
-        Ok(())
-    }
-    pub(crate) fn verify(
-        &self,
-        content: &[u8],
-        external_aad: &[u8],
-        body_protected: &[u8],
-        other: Option<&[u8]>,
-    ) -> CoseResultWithRet<bool> {
-        if !allows(&self.key_ops, keys::KEY_OPS_VERIFY) {
-            return Err(CoseError::Invalid(CoseField::KeyOp));
-        }
-        let to_ver = self.to_be_signed(&body_protected, &external_aad, &content, other)?;
-        algs::verify(
-            self.header.get_alg()?,
-            self.crv,
-            &self.pub_key,
-            &to_ver,
-            &self.payload,
-        )
     }
 
     /// Sign and Add a counter signature to the signer/recipient.
@@ -238,20 +173,6 @@ impl CoseAgent {
         Ok(())
     }
 
-    pub(crate) fn get_sign_content(
-        &mut self,
-        content: &[u8],
-        external_aad: &[u8],
-        body_protected: &[u8],
-        other: Option<&[u8]>,
-    ) -> CoseResultWithRet<Vec<u8>> {
-        if self.context != cose_struct::COUNTER_SIGNATURE {
-            return Err(CoseError::InvalidContext(self.context.clone()));
-        }
-        self.ph_bstr = self.header.get_protected_bstr(false)?;
-        self.to_be_signed(&body_protected, &external_aad, &content, other)
-    }
-
     /// Returns the content to sign by the counter signature externally.
     ///
     /// - `external_aad`: see [External AAD](crate::message#external-aad).
@@ -296,60 +217,72 @@ impl CoseAgent {
         self.header.add_counter(counter)
     }
 
-    fn require_secured(&self) -> CoseResult {
-        if self.enc {
-            Ok(())
-        } else {
-            Err(CoseError::NotSecured)
-        }
-    }
-
-    fn kdf(&self, sk: &Vec<u8>, size: usize, alg: &i32) -> CoseResultWithRet<Vec<u8>> {
-        let mut context =
-            cose_struct::kdf_structure(alg, &self.header, size as u16 * 8, &self.ph_bstr)?;
-        algs::hkdf(
-            size,
-            sk,
-            self.header.salt.as_ref(),
-            &mut context,
-            self.header.get_alg()?,
+    pub(crate) fn to_be_signed(
+        &self,
+        body_protected: &[u8],
+        external_aad: &[u8],
+        content: &[u8],
+        other: Option<&[u8]>,
+    ) -> CoseResultWithRet<Vec<u8>> {
+        let other = if self.v1 { None } else { other };
+        cose_struct::sign_structure(
+            &self.context,
+            body_protected,
+            &self.ph_bstr,
+            external_aad,
+            content,
+            other,
         )
     }
 
-    fn ecdh(&self, sender: bool) -> CoseResultWithRet<Vec<u8>> {
-        let crv = self.crv.ok_or(CoseError::Missing(CoseField::Crv))?;
-        let (public, private, crv_pub, crv_priv) = if sender {
-            if self.pub_key.is_empty() {
-                return Err(CoseError::MissingKey);
-            }
-            let (private, crv_priv) = if self.header.x5_private.is_empty() {
-                let ecdh_crv = self
-                    .header
-                    .ecdh_key
-                    .crv
-                    .ok_or(CoseError::Missing(CoseField::Crv))?;
-                (self.header.ecdh_key.get_s_key()?, Some(ecdh_crv))
-            } else {
-                (self.header.x5_private.clone(), None)
-            };
-            (self.pub_key.clone(), private, Some(crv), crv_priv)
-        } else {
-            if self.s_key.is_empty() {
-                return Err(CoseError::MissingKey);
-            }
-            let (public, crv_public) = match &self.header.x5chain_sender {
-                Some(chain) => {
-                    algs::verify_chain(chain)?;
-                    let cert = chain
-                        .first()
-                        .ok_or(CoseError::Missing(CoseField::X5ChainSender))?;
-                    (cert.clone(), None)
-                }
-                None => (self.header.ecdh_key.get_pub_key()?, Some(crv)),
-            };
-            (public, self.s_key.clone(), crv_public, Some(crv))
-        };
-        algs::ecdh_derive_key(crv_pub, crv_priv, &public, &private)
+    pub(crate) fn get_sign_content(
+        &mut self,
+        content: &[u8],
+        external_aad: &[u8],
+        body_protected: &[u8],
+        other: Option<&[u8]>,
+    ) -> CoseResultWithRet<Vec<u8>> {
+        if self.context != cose_struct::COUNTER_SIGNATURE {
+            return Err(CoseError::InvalidContext(self.context.clone()));
+        }
+        self.ph_bstr = self.header.get_protected_bstr(false)?;
+        self.to_be_signed(&body_protected, &external_aad, &content, other)
+    }
+
+    pub(crate) fn sign(
+        &mut self,
+        content: &[u8],
+        external_aad: &[u8],
+        body_protected: &[u8],
+        other: Option<&[u8]>,
+    ) -> CoseResult {
+        if !allows(&self.key_ops, keys::KEY_OPS_SIGN) {
+            return Err(CoseError::Invalid(CoseField::KeyOp));
+        }
+        self.ph_bstr = self.header.get_protected_bstr(false)?;
+        let to_sign = self.to_be_signed(&body_protected, &external_aad, &content, other)?;
+        self.payload = algs::sign(self.header.get_alg()?, self.crv, &self.s_key, &to_sign)?;
+        Ok(())
+    }
+
+    pub(crate) fn verify(
+        &self,
+        content: &[u8],
+        external_aad: &[u8],
+        body_protected: &[u8],
+        other: Option<&[u8]>,
+    ) -> CoseResultWithRet<bool> {
+        if !allows(&self.key_ops, keys::KEY_OPS_VERIFY) {
+            return Err(CoseError::Invalid(CoseField::KeyOp));
+        }
+        let to_ver = self.to_be_signed(&body_protected, &external_aad, &content, other)?;
+        algs::verify(
+            self.header.get_alg()?,
+            self.crv,
+            &self.pub_key,
+            &to_ver,
+            &self.payload,
+        )
     }
 
     pub(crate) fn derive_key(
@@ -401,6 +334,63 @@ impl CoseAgent {
         }
     }
 
+    fn ecdh(&self, sender: bool) -> CoseResultWithRet<Vec<u8>> {
+        let crv = self.crv.ok_or(CoseError::Missing(CoseField::Crv))?;
+        let (public, private, crv_pub, crv_priv) = if sender {
+            if self.pub_key.is_empty() {
+                return Err(CoseError::MissingKey);
+            }
+            let (private, crv_priv) = if self.header.x5_private.is_empty() {
+                let ecdh_crv = self
+                    .header
+                    .ecdh_key
+                    .crv
+                    .ok_or(CoseError::Missing(CoseField::Crv))?;
+                (self.header.ecdh_key.get_s_key()?, Some(ecdh_crv))
+            } else {
+                (self.header.x5_private.clone(), None)
+            };
+            (self.pub_key.clone(), private, Some(crv), crv_priv)
+        } else {
+            if self.s_key.is_empty() {
+                return Err(CoseError::MissingKey);
+            }
+            let (public, crv_public) = match &self.header.x5chain_sender {
+                Some(chain) => {
+                    algs::verify_chain(chain)?;
+                    let cert = chain
+                        .first()
+                        .ok_or(CoseError::Missing(CoseField::X5ChainSender))?;
+                    (cert.clone(), None)
+                }
+                None => (self.header.ecdh_key.get_pub_key()?, Some(crv)),
+            };
+            (public, self.s_key.clone(), crv_public, Some(crv))
+        };
+        algs::ecdh_derive_key(crv_pub, crv_priv, &public, &private)
+    }
+
+    fn kdf(&self, sk: &Vec<u8>, size: usize, alg: &i32) -> CoseResultWithRet<Vec<u8>> {
+        let mut context =
+            cose_struct::kdf_structure(alg, &self.header, size as u16 * 8, &self.ph_bstr)?;
+        algs::hkdf(
+            size,
+            sk,
+            self.header.salt.as_ref(),
+            &mut context,
+            self.header.get_alg()?,
+        )
+    }
+
+    pub(crate) fn encode(&mut self, e: &mut Encoder) -> CoseResult {
+        e.array(SIZE);
+        e.bytes(&self.ph_bstr);
+        self.header.encode_unprotected(e)?;
+        e.bytes(&self.payload);
+        self.header.labels_found.clear();
+        Ok(())
+    }
+
     pub(crate) fn decode(&mut self, d: &mut Decoder) -> CoseResult {
         if !self.ph_bstr.is_empty() {
             self.header.decode_protected_bstr(&self.ph_bstr)?;
@@ -412,12 +402,25 @@ impl CoseAgent {
         Ok(())
     }
 
-    pub(crate) fn encode(&mut self, e: &mut Encoder) -> CoseResult {
-        e.array(SIZE);
-        e.bytes(&self.ph_bstr);
-        self.header.encode_unprotected(e)?;
-        e.bytes(&self.payload);
-        self.header.labels_found.clear();
-        Ok(())
+    fn require_secured(&self) -> CoseResult {
+        if self.enc {
+            Ok(())
+        } else {
+            Err(CoseError::NotSecured)
+        }
     }
+}
+
+fn load_key(
+    into: &mut Vec<u8>,
+    checked: bool,
+    is_empty: bool,
+    get: impl FnOnce() -> CoseResultWithRet<Vec<u8>>,
+) -> CoseResult {
+    if checked {
+        *into = get()?;
+    } else if is_empty {
+        *into = get().unwrap_or_default();
+    }
+    Ok(())
 }

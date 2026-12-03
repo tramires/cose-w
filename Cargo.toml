@@ -23,7 +23,6 @@ name = "cose"
 wasm-bindgen-test = "0.3.0"
 serde_json = {version="1.0.103", features=["preserve_order"]}
 hex = "0.4.3"
-regex = "1.11.1"
 base64= "0.21.2"
 
 [dependencies]
@@ -40,5 +39,4 @@ aes = "0.9.4"
 cbc-mac = "0.2.0"
 aes-gcm = "0.11.1"
 ccm = "0.6.1"
-sha1 = "0.11.0"
 pkcs1 = {version="0.7.5", features=["alloc"]}

@@ -1,95 +1,126 @@
-# Constants
+# Constants 
 
-## Alg 
+The identifiers are JS enums whose values are the [IANA COSE registry values](https://www.iana.org/assignments/cose/cose.xhtml), so they are plain
+numbers: `Alg.ES256 === -7`. Setters take numbers, so identifiers not listed here (for example,
+for external signing) can be passed directly.
 
-COSE Algorithms.
+## Alg
 
-| Name | Type | Description |
-| ---- | ---- | ----------- |
-| `es256` | number | ECDSA w/ SHA-256. | 
-| `es256k` | number | ECDSA using secp256k1 curve and SHA-256. | 
-| `es384` | number | ECDSA w/ SHA-384. | 
-| `es512` | number | ECDSA w/ SHA-256. | 
-| `eddsa` | number | EdDSA. | 
-| `ps256` | number | RSASSA-PSS w/ SHA-256. | 
-| `ps384` | number | RSASSA-PSS w/ SHA-384. | 
-| `ps512` | number | RSASSA-PSS w/ SHA-512. | 
-| `a128gcm` | number | AES-GCM mode w/ 128-bit key, 128-bit tag. | 
-| `a192gcm` | number | AES-GCM mode w/ 192-bit key, 128-bit tag. | 
-| `a256gcm` | number | AES-GCM mode w/ 192-bit key, 128-bit tag. | 
-| `chacha20` | number | ChaCha20/Poly1305 w/ 256-bit key, 128-bit tag. |
-| `aes_ccm_16_64_128` | number | AES-CCM mode 128-bit key, 64-bit tag, 13-byte nonce. |
-| `aes_ccm_16_64_256` | number | AES-CCM mode 256-bit key, 64-bit tag, 13-byte nonce. |
-| `aes_ccm_64_64_128` | number | AES-CCM mode 128-bit key, 64-bit tag, 7-byte nonce. |
-| `aes_ccm_64_64_256` | number | AES-CCM mode 256-bit key, 64-bit tag, 7-byte nonce. |
-| `hmac_256_64` | number | HMAC w/ SHA-256 truncated to 64 bits. |
-| `hmac_256_256` | number | HMAC w/ SHA-256. |
-| `hmac_384_384` | number | HMAC w/ SHA-384. |
-| `hmac_512_512` | number |  	HMAC w/ SHA-512. |
-| `aes_mac_128_64` | number | AES-MAC 128-bit key, 64-bit tag. |
-| `aes_mac_256_64` | number | AES-MAC 256-bit key, 64-bit tag. |
-| `aes_mac_128_128` | number | AES-MAC 128-bit key, 128-bit tag. |
-| `aes_mac_256_128` | number | AES-MAC 256-bit key, 128-bit tag. |
-| `direct` | number | Direct use of CEK. |
-| `direct_hkdf_sha_256` | number | Shared secret w/ HKDF and SHA-256. |
-| `direct_hkdf_sha_512` | number | Shared secret w/ HKDF and SHA-512. |
-| `direct_hkdf_aes_128` | number | Shared secret w/ AES-MAC 128-bit key. |
-| `direct_hkdf_aes_256` | number | Shared secret w/ AES-MAC 256-bit key. |
-| `a128kw` | number | AES Key Wrap w/ 128-bit key. |
-| `a192kw` | number | AES Key Wrap w/ 192-bit key. |
-| `a256kw` | number | AES Key Wrap w/ 256-bit key. |
-| `ecdh_es_hkdf_256` | number | ECDH ES w/ HKDF - generate key directly. |
-| `ecdh_es_hkdf_512` | number | ECDH ES w/ HKDF - generate key directly. |
-| `ecdh_ss_hkdf_256` | number | ECDH SS w/ HKDF - generate key directly. |
-| `ecdh_ss_hkdf_512` | number | ECDH SS w/ HKDF - generate key directly. |
-| `ecdh_es_a128kw` | number | ECDH ES w/ Concat KDF and AES Key Wrap w/ 128-bit key. |
-| `ecdh_es_a192kw` | number | ECDH ES w/ Concat KDF and AES Key Wrap w/ 192-bit key. |
-| `ecdh_es_a256kw` | number | ECDH ES w/ Concat KDF and AES Key Wrap w/ 256-bit key. |
-| `ecdh_ss_a128kw` | number | ECDH SS w/ Concat KDF and AES Key Wrap w/ 128-bit key. |
-| `ecdh_ss_a192kw` | number | ECDH SS w/ Concat KDF and AES Key Wrap w/ 192-bit key. |
-| `ecdh_ss_a256kw` | number | ECDH SS w/ Concat KDF and AES Key Wrap w/ 256-bit key. |
+### Signing 
+
+| Name | Value |
+|------|-------|
+| `Alg.ES256` | -7 |
+| `Alg.ES384` | -35 |
+| `Alg.ES512` | -36 |
+| `Alg.ES256K` | -47 |
+| `Alg.EDDSA` | -8 |
+| `Alg.PS256` | -37 |
+| `Alg.PS384` | -38 |
+| `Alg.PS512` | -39 |
+
+
+### Content Encryption 
+
+| Name | Value |
+|------|-------|
+| `Alg.A128GCM` | 1 |
+| `Alg.A192GCM` | 2 |
+| `Alg.A256GCM` | 3 |
+| `Alg.CHACHA20` | 24 |
+| `Alg.AES_CCM_16_64_128` | 10 |
+| `Alg.AES_CCM_16_64_256` | 11 |
+| `Alg.AES_CCM_64_64_128` | 12 |
+| `Alg.AES_CCM_64_64_256` | 13 |
+| `Alg.AES_CCM_16_128_128` | 30 |
+| `Alg.AES_CCM_16_128_256` | 31 |
+| `Alg.AES_CCM_64_128_128` | 32 |
+| `Alg.AES_CCM_64_128_256` | 33 |
+
+
+### MAC
+
+| Name | Value |
+|------|-------|
+| `Alg.HMAC_256_64` | 4 |
+| `Alg.HMAC_256_256` | 5 |
+| `Alg.HMAC_384_384` | 6 |
+| `Alg.HMAC_512_512` | 7 |
+| `Alg.AES_MAC_128_64` | 14 |
+| `Alg.AES_MAC_256_64` | 15 |
+| `Alg.AES_MAC_128_128` | 25 |
+| `Alg.AES_MAC_256_128` | 26 |
+
+### Key Distribution
+
+| Name | Value |
+|------|-------|
+| `Alg.DIRECT` | -6 |
+| `Alg.DIRECT_HKDF_SHA_256` | -10 |
+| `Alg.DIRECT_HKDF_SHA_512` | -11 |
+| `Alg.DIRECT_HKDF_AES_128` | -12 |
+| `Alg.DIRECT_HKDF_AES_256` | -13 |
+| `Alg.A128KW` | -3 |
+| `Alg.A192KW` | -4 |
+| `Alg.A256KW` | -5 |
+| `Alg.ECDH_ES_HKDF_256` | -25 |
+| `Alg.ECDH_ES_HKDF_512` | -26 |
+| `Alg.ECDH_SS_HKDF_256` | -27 |
+| `Alg.ECDH_SS_HKDF_512` | -28 |
+| `Alg.ECDH_ES_A128KW` | -29 |
+| `Alg.ECDH_ES_A192KW` | -30 |
+| `Alg.ECDH_ES_A256KW` | -31 |
+| `Alg.ECDH_SS_A128KW` | -32 |
+| `Alg.ECDH_SS_A192KW` | -33 |
+| `Alg.ECDH_SS_A256KW` | -34 |
+| `Alg.RSA_OAEP_1` | -40 |
+| `Alg.RSA_OAEP_256` | -41 |
+| `Alg.RSA_OAEP_512` | -42 |
+
+### Hash (for `x5t`) 
+
+| Name | Value |
+|------|-------|
+| `Alg.SHA_256` | -16 |
 
 
 ## Kty
 
-COSE Key types.
-
-| Name | Type | Description |
-| ---- | ---- | ----------- |
-| `okp` | number | Octet Key Pair. | 
-| `ec2` | number | Elliptic Curve Keys w/ x- and y-coordinate pair. | 
-| `rsa` | number | RSA Key. | 
-| `symmetric` | number | Symmetric Keys. | 
-| `reserved` | number | This value is reserved. | 
+| Name | Value |
+|------|-------|
+| `Kty.OKP` | 1 |
+| `Kty.EC2` | 2 |
+| `Kty.RSA` | 3 |
+| `Kty.SYMMETRIC` | 4 |
+| `Kty.RESERVED` | 0 |
 
 ## Crv 
 
-COSE Key curves.
-
-| Name | Type | Description |
-| ---- | ---- | ----------- |
-| `p_256` | number | NIST P-256 also known as secp256r1. | 
-| `secp256k1` | number | SECG secp256k1 curve. | 
-| `p_384` | number | NIST P-384 also known as secp384r1. | 
-| `p_521` | number | NIST P-521 also known as secp521r1. | 
-| `x25519` | number | X25519 for use w/ ECDH only. | 
-| `x448` | number | X448 for use w/ ECDH only. | 
-| `ed25519` | number | Ed25519 for use w/ EdDSA only. | 
-| `ed448` | number | Ed448 for use w/ EdDSA only. | 
+| Name | Value |
+|------|-------|
+| `Crv.P_256` | 1 |
+| `Crv.P_384` | 2 |
+| `Crv.P_521` | 3 |
+| `Crv.X25519` | 4 |
+| `Crv.X448` | 5 |
+| `Crv.ED25519` | 6 |
+| `Crv.ED448` | 7 |
+| `Crv.SECP256K1` | 8 |
 
 ## KeyOp 
 
-COSE Key operations.
+| Name | Value |
+|------|-------|
+| `KeyOp.KEY_OPS_SIGN` | 1 |
+| `KeyOp.KEY_OPS_VERIFY` | 2 |
+| `KeyOp.KEY_OPS_ENCRYPT` | 3 |
+| `KeyOp.KEY_OPS_DECRYPT` | 4 |
+| `KeyOp.KEY_OPS_WRAP` | 5 |
+| `KeyOp.KEY_OPS_UNWRAP` | 6 |
+| `KeyOp.KEY_OPS_DERIVE` | 7 |
+| `KeyOp.KEY_OPS_DERIVE_BITS` | 8 |
+| `KeyOp.KEY_OPS_MAC` | 9 |
+| `KeyOp.KEY_OPS_MAC_VERIFY` | 10 |
 
-| Name | Type | Description |
-| ---- | ---- | ----------- |
-| `sign` | number | The key is used to create signatures. | 
-| `verify` | number | The key is used for verification of signatures. | 
-| `encrypt` | number | The key is used for key transport encryption. | 
-| `decrypt` | number | The key is used for key transport decryption. | 
-| `mac` | number | The key is used for creating MACs. | 
-| `mac_verify` | number | The key is used for validating MACs. | 
-| `wrap` | number | The key is used for key wrap encryption. | 
-| `unwrap` | number | The key is used for key wrap decryption. | 
-| `derive` | number | The key is used for deriving keys. | 
-| `derive_bits` | number | The key is used for deriving bits not to be used as a key. |
+
+`Bucket` and `Party` are described in [CoseHeader](CoseHeader.md#setter-parameters).

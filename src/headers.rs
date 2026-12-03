@@ -74,105 +74,6 @@ pub enum Party {
     U,
     V,
 }
-
-fn counter_tag(decoder: &mut Decoder, v1: bool) -> CoseResult {
-    if decoder.peek()? == Type::Tag && (v1 || decoder.tag()? != 19) {
-        return Err(CoseError::Invalid(CoseField::CounterSignature));
-    }
-    Ok(())
-}
-
-fn counter_label(counter: &CoseAgent) -> i32 {
-    if counter.v1 {
-        COUNTER_SIG
-    } else {
-        COUNTER_SIG_V2
-    }
-}
-
-fn encode_x5(encoder: &mut Encoder, certs: &[Vec<u8>], is_chain: bool) -> CoseResult {
-    match certs {
-        [] => return Err(CoseError::EmptyX5),
-        [cert] => encoder.bytes(cert),
-        _ => {
-            if is_chain {
-                verify_chain(certs)?;
-            }
-            encoder.array(certs.len());
-            for cert in certs {
-                encoder.bytes(cert);
-            }
-        }
-    }
-    Ok(())
-}
-
-fn decode_x5(
-    decoder: &mut Decoder,
-    is_chain: bool,
-    field: CoseField,
-) -> CoseResultWithRet<Vec<Vec<u8>>> {
-    match decoder.peek()? {
-        Type::Array => {
-            let len = decoder.array()?;
-            if len < 2 {
-                return Err(CoseError::Invalid(field));
-            }
-            let certs = (0..len)
-                .map(|_| decoder.bytes())
-                .collect::<Result<Vec<Vec<u8>>, _>>()?;
-            if is_chain {
-                verify_chain(&certs)?;
-            }
-            Ok(certs)
-        }
-
-        Type::Bytes => Ok(vec![decoder.bytes()?]),
-        _ => Err(CoseError::Invalid(field)),
-    }
-}
-
-fn encode_x5t(
-    encoder: &mut Encoder,
-    thumbprint: &[u8],
-    alg: i32,
-    chain: Option<&[Vec<u8>]>,
-) -> CoseResult {
-    if let Some(l) = chain.and_then(|c| c.first()) {
-        verify_thumbprint(l, thumbprint, &alg)?;
-    }
-    encoder.array(2);
-    encoder.i32(alg);
-    encoder.bytes(thumbprint);
-    Ok(())
-}
-
-fn decode_x5t(
-    decoder: &mut Decoder,
-    chain: Option<&[Vec<u8>]>,
-    field: CoseField,
-) -> CoseResultWithRet<(i32, Vec<u8>)> {
-    if decoder.array()? != 2 {
-        return Err(CoseError::Invalid(field));
-    }
-    let alg = text_int_to_id(decoder, get_alg_id)?;
-    let thumbprint = decoder.bytes()?;
-    if let Some(l) = chain.and_then(|c| c.first()) {
-        verify_thumbprint(l, &thumbprint, &alg)?;
-    }
-    Ok((alg, thumbprint))
-}
-
-pub(crate) fn certs_to_js(certs: &Option<Vec<Vec<u8>>>) -> Option<Vec<Uint8Array>> {
-    certs
-        .as_ref()
-        .map(|v| v.iter().map(|c| Uint8Array::from(c.as_slice())).collect())
-}
-
-pub(crate) fn certs_from_js(certs: &[Uint8Array]) -> Vec<Vec<u8>> {
-    certs.iter().map(Uint8Array::to_vec).collect()
-}
-
 #[derive(Clone, Default)]
 #[wasm_bindgen]
 pub struct CoseHeader {
@@ -277,10 +178,6 @@ impl CoseHeader {
         }
     }
 
-    pub fn ecdh_key(&self) -> CoseKey {
-        self.ecdh_key.clone()
-    }
-
     #[wasm_bindgen(getter)]
     pub fn x5bag(&self) -> Option<Vec<Uint8Array>> {
         certs_to_js(&self.x5bag)
@@ -295,36 +192,31 @@ impl CoseHeader {
     pub fn x5chain_sender(&self) -> Option<Vec<Uint8Array>> {
         certs_to_js(&self.x5chain_sender)
     }
-    pub(crate) fn remove_label(&mut self, label: i32) {
-        self.unprotected.retain(|&x| x != label);
-        self.protected.retain(|&x| x != label);
-        self.crit.retain(|&x| x != label);
+
+    /// Copy of counter signature `c` header
+    pub fn counter_header(&self, c: usize) -> CoseResultWithRet<CoseHeader> {
+        self.counters
+            .get(c)
+            .map(|counter| counter.header.clone())
+            .ok_or(CoseError::Missing(CoseField::CounterSignature))
     }
 
-    fn reg_label(&mut self, label: i32, bucket: Bucket) {
-        self.remove_label(label);
-        match bucket {
-            Bucket::Unprotected => self.unprotected.push(label),
-            Bucket::Protected => self.protected.push(label),
-            Bucket::Critical => {
-                self.protected.push(label);
-                self.crit.push(label);
-            }
-        }
+    /// Signature bytes of counter signature `c`
+    pub fn counter_signature(&self, c: usize) -> CoseResultWithRet<Vec<u8>> {
+        self.counters
+            .get(c)
+            .map(|counter| counter.payload.clone())
+            .ok_or(CoseError::Missing(CoseField::CounterSignature))
     }
 
-    fn clear_key_sender(&mut self) {
-        for label in [EPHEMERAL_KEY, STATIC_KEY, STATIC_KEY_ID].iter() {
-            self.remove_label(*label);
-        }
-        self.ecdh_key = keys::CoseKey::new();
-        self.static_kid = None;
+    /// Get a copy of the ECDH key
+    pub fn ecdh_key(&self) -> CoseKey {
+        self.ecdh_key.clone()
     }
 
-    fn clear_cert_sender(&mut self) {
-        self.remove_label(X5CHAIN_SENDER);
-        self.x5chain_sender = None;
-        self.x5_private = Vec::new();
+    /// Get number of counter signatues
+    pub fn counters_len(&self) -> usize {
+        self.counters.len()
     }
 
     /// Sets the algorithm identifier
@@ -520,8 +412,16 @@ impl CoseHeader {
         self.ecdh_key = key;
     }
 
-    pub(crate) fn get_alg(&self) -> CoseResultWithRet<i32> {
-        self.alg.ok_or(CoseError::Missing(CoseField::Alg))
+    /// Returns the counter signatures indices on the message with the provided key ID `kid`.
+    ///
+    /// Key IDs are not unique, so multiple counter signatures can match.
+    pub fn counter_indices(&self, kid: &[u8]) -> Vec<usize> {
+        self.counters
+            .iter()
+            .enumerate()
+            .filter(|(_, agent)| agent.header.kid.as_deref() == Some(kid))
+            .map(|(i, _)| i)
+            .collect()
     }
 
     pub(crate) fn add_counter(&mut self, counter: CoseAgent) -> CoseResult {
@@ -632,14 +532,6 @@ impl CoseHeader {
         })
     }
 
-    fn track_label(&mut self, label: i32) -> CoseResult {
-        if self.labels_found.contains(&label) {
-            return Err(CoseError::DuplicateLabel(label));
-        };
-        self.labels_found.push(label);
-        Ok(())
-    }
-
     fn encode_label(&mut self, label: i32, encoder: &mut Encoder, protected: bool) -> CoseResult {
         if let Some((field, name)) = self.bstr_field(label) {
             encoder.bytes(required(field, name)?);
@@ -703,16 +595,6 @@ impl CoseHeader {
                 }
             }
             _ => return Err(CoseError::InvalidLabel(label)),
-        }
-        Ok(())
-    }
-
-    fn check_repeated_sender_key(&self, label: i32) -> CoseResult {
-        let fail = SENDER_KEY_LABELS
-            .iter()
-            .any(|&other| other != label && self.labels_found.contains(&other));
-        if fail {
-            return Err(CoseError::MultipleSenderKeys);
         }
         Ok(())
     }
@@ -855,19 +737,155 @@ impl CoseHeader {
         Ok(())
     }
 
-    pub fn counters_len(&self) -> usize {
-        self.counters.len()
+    fn check_repeated_sender_key(&self, label: i32) -> CoseResult {
+        let fail = SENDER_KEY_LABELS
+            .iter()
+            .any(|&other| other != label && self.labels_found.contains(&other));
+        if fail {
+            return Err(CoseError::MultipleSenderKeys);
+        }
+        Ok(())
     }
 
-    /// Returns the counter signatures indices on the message with the provided key ID `kid`.
-    ///
-    /// Key IDs are not unique, so multiple counter signatures can match.
-    pub fn counter_indices(&self, kid: &[u8]) -> Vec<usize> {
-        self.counters
-            .iter()
-            .enumerate()
-            .filter(|(_, agent)| agent.header.kid.as_deref() == Some(kid))
-            .map(|(i, _)| i)
-            .collect()
+    fn track_label(&mut self, label: i32) -> CoseResult {
+        if self.labels_found.contains(&label) {
+            return Err(CoseError::DuplicateLabel(label));
+        };
+        self.labels_found.push(label);
+        Ok(())
     }
+
+    pub(crate) fn get_alg(&self) -> CoseResultWithRet<i32> {
+        self.alg.ok_or(CoseError::Missing(CoseField::Alg))
+    }
+
+    pub(crate) fn remove_label(&mut self, label: i32) {
+        self.unprotected.retain(|&x| x != label);
+        self.protected.retain(|&x| x != label);
+        self.crit.retain(|&x| x != label);
+    }
+
+    fn reg_label(&mut self, label: i32, bucket: Bucket) {
+        self.remove_label(label);
+        match bucket {
+            Bucket::Unprotected => self.unprotected.push(label),
+            Bucket::Protected => self.protected.push(label),
+            Bucket::Critical => {
+                self.protected.push(label);
+                self.crit.push(label);
+            }
+        }
+    }
+
+    fn clear_key_sender(&mut self) {
+        for label in [EPHEMERAL_KEY, STATIC_KEY, STATIC_KEY_ID].iter() {
+            self.remove_label(*label);
+        }
+        self.ecdh_key = keys::CoseKey::new();
+        self.static_kid = None;
+    }
+
+    fn clear_cert_sender(&mut self) {
+        self.remove_label(X5CHAIN_SENDER);
+        self.x5chain_sender = None;
+        self.x5_private = Vec::new();
+    }
+}
+
+fn counter_tag(decoder: &mut Decoder, v1: bool) -> CoseResult {
+    if decoder.peek()? == Type::Tag && (v1 || decoder.tag()? != 19) {
+        return Err(CoseError::Invalid(CoseField::CounterSignature));
+    }
+    Ok(())
+}
+
+fn counter_label(counter: &CoseAgent) -> i32 {
+    if counter.v1 {
+        COUNTER_SIG
+    } else {
+        COUNTER_SIG_V2
+    }
+}
+
+fn encode_x5(encoder: &mut Encoder, certs: &[Vec<u8>], is_chain: bool) -> CoseResult {
+    match certs {
+        [] => return Err(CoseError::EmptyX5),
+        [cert] => encoder.bytes(cert),
+        _ => {
+            if is_chain {
+                verify_chain(certs)?;
+            }
+            encoder.array(certs.len());
+            for cert in certs {
+                encoder.bytes(cert);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn decode_x5(
+    decoder: &mut Decoder,
+    is_chain: bool,
+    field: CoseField,
+) -> CoseResultWithRet<Vec<Vec<u8>>> {
+    match decoder.peek()? {
+        Type::Array => {
+            let len = decoder.array()?;
+            if len < 2 {
+                return Err(CoseError::Invalid(field));
+            }
+            let certs = (0..len)
+                .map(|_| decoder.bytes())
+                .collect::<Result<Vec<Vec<u8>>, _>>()?;
+            if is_chain {
+                verify_chain(&certs)?;
+            }
+            Ok(certs)
+        }
+
+        Type::Bytes => Ok(vec![decoder.bytes()?]),
+        _ => Err(CoseError::Invalid(field)),
+    }
+}
+
+fn encode_x5t(
+    encoder: &mut Encoder,
+    thumbprint: &[u8],
+    alg: i32,
+    chain: Option<&[Vec<u8>]>,
+) -> CoseResult {
+    if let Some(l) = chain.and_then(|c| c.first()) {
+        verify_thumbprint(l, thumbprint, &alg)?;
+    }
+    encoder.array(2);
+    encoder.i32(alg);
+    encoder.bytes(thumbprint);
+    Ok(())
+}
+
+fn decode_x5t(
+    decoder: &mut Decoder,
+    chain: Option<&[Vec<u8>]>,
+    field: CoseField,
+) -> CoseResultWithRet<(i32, Vec<u8>)> {
+    if decoder.array()? != 2 {
+        return Err(CoseError::Invalid(field));
+    }
+    let alg = text_int_to_id(decoder, get_alg_id)?;
+    let thumbprint = decoder.bytes()?;
+    if let Some(l) = chain.and_then(|c| c.first()) {
+        verify_thumbprint(l, &thumbprint, &alg)?;
+    }
+    Ok((alg, thumbprint))
+}
+
+pub(crate) fn certs_to_js(certs: &Option<Vec<Vec<u8>>>) -> Option<Vec<Uint8Array>> {
+    certs
+        .as_ref()
+        .map(|v| v.iter().map(|c| Uint8Array::from(c.as_slice())).collect())
+}
+
+pub(crate) fn certs_from_js(certs: &[Uint8Array]) -> Vec<Vec<u8>> {
+    certs.iter().map(Uint8Array::to_vec).collect()
 }

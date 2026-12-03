@@ -2,241 +2,106 @@
 
 # cose-w
 
- WebAssembly COSE [RFC 8152](https://tools.ietf.org/html/rfc8152) library to encode/decode COSE messages in JS.
+A WebAssembly implementation of CBOR Object Signing and Encryption (COSE), [RFC 9052] and [RFC 9053] for Node.js.
 
- See full documentation [here](docs/).
+COSE cryptographicaly protects a payload with signatures, encryption or MACs, in the CBOR format.
 
-# COSE 
+## Features
 
-COSE is a concise binary data format that protects the payload of the message with a set of cryptographic operations.
+| Area | Supported |
+|------|-----------|
+| **Messages** | cose-sign1, cose-sign, cose-encrypt0, cose-encrypt, cose-mac0, cose-mac - tagged or untagged, attached or detached content |
+| **Signatures** | ECDSA (P-256, P-384, P-521, secp256k1), EdDSA (Ed25519, Ed448), RSA-PSS ([RFC 8230]) |
+| **Encryption** | AES-GCM, AES-CCM, ChaCha20/Poly1305 |
+| **MAC** | HMAC, AES-MAC |
+| **Key distribution** | direct, direct+HKDF, AES key wrap, ECDH-ES/SS (+HKDF, +key wrap), RSA-OAEP ([RFC 8230]) |
+| **Keys** | COSE keys and key sets |
+| **Headers** | X.509 header certificates ([RFC 9360]) and counter signatures ([RFC 9338]) |
 
-The COSE [RFC 8152](https://tools.ietf.org/html/rfc8152) specifies the following 6 types of COSE messages:
+## Requirements
 
-- **cose-sign1**: A digitally signed COSE message with a single signer.
-- **cose-sign**: A digitally signed COSE message with a signers bucket.
-- **cose-encrypt0**: An encrypted COSE message with a single recipient.
-- **cose-encrypt**: An encrypted COSE message with a recipients bucket.
-- **cose-mac0**: A MAC tagged COSE message with a single recipient.
-- **cose-encrypt**: A MAC tagged COSE message with a recipients bucket.
+Node.js 22.10 or later. The assymetric operations use the built-in `node:crypto` module.
 
-# Examples
+## Usage 
 
-The following examples, demonstrate how to encode and decode the basic COSE messages (cose-sign1, cose-encrypt0, cose-mac0), examples of other use cases and cose message types
-can be found in the respective documentation.
-
-## cose-sign1
-
-Encode/decode cose-sign1.
-
-### Encode cose-sign1 
-```js
-var {
-  CoseKey,
-  CoseHeader,
-  CoseMessage,
-  Alg,
-  Kty,
-  Crv,
-} = require('cose-w');
-
-// Message to sign, "This is the content."
-let msg = Buffer.from('546869732069732074686520636F6E74656E742E', 'hex');
-
-// Prepare cose-key
-let key = new CoseKey();
-key.kty = Kty.ec2;
-key.alg = Alg.es256;
-key.crv = Crv.p_256;
-key.d = Buffer.from('57c92077664146e876760c9520d054aa93c3afb04e306705db6090308507b4d3', 'hex');
-
-// Prepare cose-sign1 header
-let header = new CoseHeader();
-header.set_alg(Alg.es256, true, false);
-header.set_kid([49, 49], true, false);
-
-// Generate CoseSign and encode the cose-sign1 final message
-let signer = CoseMessage.new_sign();
-signer.header = header;
-signer.payload = msg;
-signer.key(key);
-signer.secure_content(null);
-let bytes = signer.encode(true);
+```sh
+npm install cose-w
 ```
 
-### Decode cose-sign1 
 ```js
-var {
-  CoseKey,
-  CoseMessage,
-  Alg,
-  Kty,
-  Crv,
-} = require('cose-w');
+const {CoseMessage, CoseHeader, CoseKey, Alg, Kty, Crv, Bucket} = require("cose-w");
 
-// Prepare cose-key
-let key = new CoseKey();
-key.kty = Kty.ec2;
-key.alg = Alg.es256;
-key.crv = Crv.p_256;
-key.x = Buffer.from('bac5b11cad8f99f9c72b05cf4b9e26d244dc189f745228255a219a86d6a09eff', 'hex');
-key.y = Buffer.from('20138bf82dc1b6d562be0fa54ab7804a3a64b6d72ccfed6b6fb6ed28bbfc117e', 'hex');
+const key = new CoseKey();
+key.set_kty(Kty.OKP);
+key.set_crv(Crv.ED25519);
+key.set_x(Buffer.from(""));
+key.set_y(Buffer.from(""));
 
-// Prepare CoseSign with the cose-sign1 bytes
-let verify = CoseMessage.new_sign();
-verify.bytes = Buffer.from("d28447a2012604423131a054546869732069732074686520636f6e74656e742e58405e84ce5812b0966e6919ff1ac15c030666bae902c0705d1e0a5fbac828437c63b0bb87a95a456835f4d115850adefcf0fd0a5c26027140c10d3e20a890c5eaa7", "hex");
+const header = new CoseHeader();
+header.set_alg(Alg.EDDSA, Bucket.Protected);
 
-// Init decoding
-verify.init_decoder(null);
-console.log(verify.header.kid);
+const msg = CoseMessage.new_sign();
+msg.set_header(header);
+msg.payload = new TextEncoder().encode("This is the content.");
 
-// Add key
-verify.key(key);
+msg.key(key);
+msg.secure_content(null);
+msg.encode();
 
-// Verify cose-sign1
-let payload = verify.decode(null, null);
+// Verify
+const ver = CoseMessage.new_from_bytes(msg.bytes);
+ver.init_decoder(null);
+ver.key(key);
+const payload = ver.decode(null, null); // throws CoseError if the signature is invalid
 ```
 
-## cose-encrypt0
+## Documentation
 
-Encode/decode cose-encrypt0.
+- [CoseMessage](docs/CoseMessage.md): encoding and decoding of every message type
+- [CoseHeader](docs/CoseHeader.md): header parameters, buckets and parties
+- [CoseAgent](docs/CoseAgent.md): signers, recipients and counter signers
+- [CoseKey](docs/CoseKey.md) and [CoseKeySet](docs/CoseKeySet.md): keys and key sets
+- [Constants](docs/Constants.md): algorithm, key type, curve and key operation identifiers
+- [Examples](docs/Examples.md): every message type, counter signatures, detached and untagged messages
 
-### Encode cose-encrypt0
-```js
-var {
-  CoseKey,
-  CoseHeader,
-  CoseMessage,
-  Alg,
-  Kty,
-} = require('cose-w');
+These objects live in WebAssembly memory, and JavaScript can't hold a reference into a nested
+object. So getters of nested objects, such as `header()`, return copies, and objects passed
+to `set_*` and `add_*` methods are moved into the object.
 
-// Message to encrypt, "This is the content."
-let msg = Buffer.from('546869732069732074686520636F6E74656E742E', 'hex');
+## Cryptographic backend
 
-// Prepare cose-key
-let key = new CoseKey();
-key.kty = Kty.symmetric;
-key.alg = Alg.chacha20;
-key.k = Buffer.from('849b57219dae48de646d07dbb533566e976686457c1491be3a76dcea6c427188', 'hex');
+- Signatures, ECDH, RSA and X.509: `node:crypto` (OpenSSL).
+- Symmetric encryption, MACs key wrap and key derivation: [RustCrypt], inside the WebAssembly
+  module.
 
-// Prepare cose-encrypt0 header
-let header = new CoseHeader();
-header.set_alg(Alg.chacha20, true, false);
-header.set_iv(Buffer.from('89f52f65a1c580933b5261a7', 'hex'), true, false);
+ECDSA signatures from `node:crypto` are randomized: [RFC 9053] recommends deterministic ECDSA, which
+[cose-rust] uses. Both are valid and verify the same way, but the same input produces differnt
+signature bytes on each run.
 
-// Generate CoseEncrypt and encode the cose-encrypt0 final message
-let enc = CoseMessage.new_encrypt();
-enc.header = header;
-enc.payload = msg;
-enc.key(key);
-enc.secure_content(null);
-let bytes = enc.encode(true);
-```
+## Testing
 
-### Decode cose-encrypt0
-```js
-var {
-  CoseKey,
-  CoseMessage,
-  Alg,
-  Kty,
-} = require('cose-w');
-var assert = require('assert');
+Every message type is tested both ways, encoding and decoding, against:
 
-// "This is the content."
-let expected_msg = Buffer.from('546869732069732074686520636F6E74656E742E', 'hex');
+- The examples in [RFC 9052] and [RFC 9338].
+- The [COSE Working Group test vectors] including the vectors
+  meant to fail.
+- Malformed input (truncated signatures, ciphertexts and wrapped keys, wrong IV lengths), which must
+  return an error instead of panicking.
+- The JavaScript API itself: ownership of attached objects, copies from getters and errors reaching
+  JavaScript as `CoseError`.
 
-// Prepare cose-key
-let key = new CoseKey();
-key.kty = Kty.symmetric;
-key.alg = Alg.chacha20;
-key.k = Buffer.from('849b57219dae48de646d07dbb533566e976686457c1491be3a76dcea6c427188', 'hex');
+The same test suites run agains [cose-rust], the Rust version of this library, with identical
+results apart from the randomized ECDSA signatures.
 
-// Prepare CoseEncrypt with the cose-encrypt0 bytes
-let dec = CoseMessage.new_encrypt();
-dec.bytes = Buffer.from("d08352a2011818054c89f52f65a1c580933b5261a7a0582481c32c048134989007b3b5b932811ea410eeab15bd0de5d5ac5be03c84dce8c88871d6e9", "hex");
+## License
 
-// Init decoding
-dec.init_decoder(null);
-console.log(dec.header.kid);
+This project is licensed under the [MIT License](LICENSE).
 
-// Add key
-dec.key(key);
-
-// Decrypt and verify cose-encrypt0 message
-let msg = dec.decode(null);
-assert.deepEqual(new Buffer.from(msg).toString(), expected_msg.toString());
-```
-
-## cose-mac0
-
-Encode/decode cose-mac0.
-
-### Encode cose-mac0
-```js
-var {
-  CoseKey,
-  CoseHeader,
-  CoseMessage,
-  Alg,
-  Kty,
-} = require('cose-w');
-
-// Message to MAC, "This is the content."
-let msg = Buffer.from('546869732069732074686520636F6E74656E742E', 'hex');
-
-// Prepare cose-key
-let key = new CoseKey();
-key.kty = Kty.symmetric;
-key.alg = Alg.aes_mac_256_128;
-key.k = Buffer.from('849b57219dae48de646d07dbb533566e976686457c1491be3a76dcea6c427188', 'hex');
-
-// Prepare cose-mac0 header
-let header = new CoseHeader();
-header.set_alg(Alg.aes_mac_256_128, true, false);
-
-// Generate CoseMAC and encode the cose-mac0 final message
-let mac = CoseMessage.new_mac();
-mac.header = header;
-mac.payload = msg;
-mac.key(key);
-mac.secure_content(null);
-let bytes = mac.encode(true);
-```
-### Decode cose-mac0
-```js
-var {
-  CoseKey,
-  CoseMessage,
-  Alg,
-  Kty,
-} = require('cose-w');
-
-// Prepare cose-key
-let key = new CoseKey();
-key.kty = Kty.symmetric;
-key.alg = Alg.aes_mac_256_128;
-key.k = Buffer.from('849b57219dae48de646d07dbb533566e976686457c1491be3a76dcea6c427188', 'hex');
-
-// Prepare CoseMAC with the cose-mac0 bytes
-let verify = CoseMessage.new_mac();
-verify.bytes = Buffer.from("d18444a101181aa054546869732069732074686520636f6e74656e742e50403152cc208c1d501e1dc2a789ae49e4", "hex");
-
-// Init decoding
-verify.init_decoder(null);
-console.log(verify.header.kid);
-
-// Add key
-verify.key(key);
-
-// Verify cose-mac0 tag
-let payload = verify.decode(null);
-```
-
-# License
-
-This project, cose-w, is licensed by the MIT License.
-
-# Note
-
-This project is under development and it has not been tested yet.
+[RFC 9052]: https://www.rfc-editor.org/rfc/rfc9052/
+[RFC 9053]: https://www.rfc-editor.org/rfc/rfc9053/
+[RFC 9338]: https://www.rfc-editor.org/rfc/rfc9338/
+[RFC 8230]: https://datatracker.ietf.org/doc/html/rfc8230
+[RFC 9360]: https://www.rfc-editor.org/rfc/rfc9360.html
+[COSE Working Group test vectors]: https://github.com/cose-wg/Examples
+[RustCrypto]: https://github.com/RustCrypto
+[cose-rust]: https://github.com/tramires/cose-rust
